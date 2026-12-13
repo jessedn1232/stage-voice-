@@ -89,7 +89,7 @@ export function HostStudio() {
     };
   }, [stage]);
 
-  const { devices } = useCapture({
+  const { devices, start: startCapture } = useCapture({
     active: Boolean(code) && micOn && !paused,
     mode,
     deviceId,
@@ -277,7 +277,14 @@ export function HostStudio() {
           </div>
         </div>
 
-        <LanguagePair source={sourceLang} target={targetLang} onChange={(source, target) => void updateLanguages(source, target)} />
+        <LanguagePair
+          source={sourceLang}
+          target={targetLang}
+          onChange={(source, target) => {
+            if (micOn) startCapture({ sourceLang: source, mode });
+            void updateLanguages(source, target);
+          }}
+        />
 
         <div className="mic-box">
           <div className="mic-head">
@@ -285,26 +292,32 @@ export function HostStudio() {
             <p data-testid="capture-mode">
               {mode === "neural"
                 ? "Neural transcription uses the selected microphone, interface, or Zoom device."
-                : "Browser Fallback listens through the browser speech recognizer. The meter follows the selected device."}
+                : "The speech recognizer listens in the browser. Words appear here as you speak, then go out as a translation."}
             </p>
           </div>
           <LevelMeter level={micOn && !paused ? level : 0} />
-          <label className="device">
-            <span>Input</span>
-            <select
-              data-testid="mic-device"
-              value={deviceId}
-              onChange={(event) => setDeviceId(event.target.value)}
-              disabled={!micOn}
-            >
-              <option value="">System default</option>
-              {devices.map((device) => (
-                <option key={device.deviceId} value={device.deviceId}>
-                  {device.label || "Audio input"}
-                </option>
-              ))}
-            </select>
-          </label>
+          {mode === "neural" ? (
+            <label className="device">
+              <span>Input</span>
+              <select
+                data-testid="mic-device"
+                value={deviceId}
+                onChange={(event) => {
+                  const next = event.target.value;
+                  setDeviceId(next);
+                  if (micOn) startCapture({ deviceId: next, mode });
+                }}
+                disabled={!micOn}
+              >
+                <option value="">System default</option>
+                {devices.map((device) => (
+                  <option key={device.deviceId} value={device.deviceId}>
+                    {device.label || "Audio input"}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
           <div className="row">
             <button
               type="button"
@@ -314,7 +327,11 @@ export function HostStudio() {
               disabled={paused}
               onClick={() => {
                 setError("");
-                setMicOn((value) => !value);
+                if (micOn) {
+                  setMicOn(false);
+                  return;
+                }
+                if (startCapture({ mode, sourceLang, deviceId })) setMicOn(true);
               }}
             >
               {micOn ? "Stop microphone" : "Enable microphone"}

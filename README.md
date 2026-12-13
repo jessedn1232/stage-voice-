@@ -35,17 +35,17 @@ Copy `.env.example` to `.env`.
 - `OPENAI_API_KEY` — glossary-aware translation with `gpt-4o-mini`, speech with `gpt-4o-mini-tts`, and transcription from the microphone, audio interface, or Zoom device you select.
 - `ELEVENLABS_API_KEY` — optional multilingual voice (`eleven_flash_v2_5` by default, or `eleven_multilingual_v2`). Set `VOICE_PROVIDER=elevenlabs` to prefer it when both keys exist. Set `ELEVENLABS_VOICE_ID` or the server uses the first voice on the account.
 
-Restart the server. The badge in the header switches from **Browser Fallback** to **Neural AI Voice**.
+Restart the server. With a key, the badge in the header switches from **Free Live AI Voice** to **Neural AI Voice**.
 
-## Browser Fallback
+## Free Live AI Voice
 
-With no keys, the app still runs:
+With no keys, StageVoice still translates arbitrary speech and speaks it:
 
-- The host uses the browser speech recognizer (Chrome, Edge, or Safari). The level meter follows the selected input. Typed lines and **Send Demo Phrase** do not need a microphone.
-- Translation uses a built-in phrasebook, including the Vital Health demo line and short event phrases, in every supported language. Free speech returns a clear message asking for `OPENAI_API_KEY`.
-- Listeners hear `SpeechSynthesis` in the target language (`hu-HU` and the others), one line at a time.
+- The host and the 1-on-1 interpreter use the browser speech recognizer (Chrome, Edge, or Safari). Words show on screen as they are heard. Typed lines and **Send Demo Phrase** do not need a microphone.
+- Translation calls Google Translate, then MyMemory if Google is unreachable, and uses the built-in phrasebook only when the server has no network. Glossary terms such as Vital Health stay spelled as written.
+- Listeners hear a free neural voice (Microsoft Edge neural TTS, with Google Translate speech if that fails), served as audio from the server. If both are unreachable, the phone uses `SpeechSynthesis`.
 
-On iPhone, the hardware silent switch can mute browser speech. Neural audio plays through the normal audio element and is the reliable headphone path. The first tap is required either way.
+On iPhone, the hardware silent switch can mute browser speech. Neural audio plays through the normal audio element and is the reliable headphone path. The first tap is required either way. The badge reads **Browser Fallback** only after server speech synthesis has failed.
 
 ## Glossary
 

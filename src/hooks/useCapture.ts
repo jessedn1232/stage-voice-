@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { speechTag, type LangCode } from "@shared/languages";
-import { consumeRecognition, createSegmenterState } from "@shared/segmenter";
 import { createVadState, vadStep } from "@shared/vad";
+import { openSpeechSession, opensDeviceCapture, type SpeechRecognitionLike } from "@shared/speechSession";
 
 export interface CaptureOptions {
   active: boolean;
@@ -16,27 +16,13 @@ export interface CaptureOptions {
   onHearing: (hearing: boolean) => void;
 }
 
-type Rec = {
-  lang: string;
-  continuous: boolean;
-  interimResults: boolean;
-  onresult: ((event: RecEvent) => void) | null;
-  onerror: ((event: { error?: string }) => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-  abort: () => void;
-};
-
-interface RecEvent {
-  results: {
-    length: number;
-    [index: number]: {
-      isFinal: boolean;
-      [index: number]: { transcript: string };
-    };
-  };
+export interface CaptureStart {
+  sourceLang?: LangCode;
+  deviceId?: string;
+  mode?: "neural" | "browser";
 }
+
+type Rec = SpeechRecognitionLike;
 
 function recognitionCtor(): (new () => Rec) | null {
   const host = window as unknown as {
@@ -65,67 +51,109 @@ export function useCapture(options: CaptureOptions) {
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const live = useRef(options);
   live.current = options;
-  const { active, mode, deviceId, sourceLang } = options;
+  const session = useRef<{ stop: () => void } | null>(null);
+
+  const stop = useCallback(() => {
+    const running = session.current;
+    session.current = null;
+    running?.stop();
+    if (!running) return;
+    live.current.onLevel(0);
+    live.current.onHearing(false);
+    live.current.onInterim("");
+  }, []);
+
+  const start = useCallback(
+    (overrides: CaptureStart = {}) => {
+      stop();
+      const current = { ...live.current, ...overrides };
+      if (opensDeviceCapture(current.mode)) {
+        const neural = startNeuralCapture(current, live, setDevices);
+        session.current = neural;
+        return true;
+      }
+      const browser = startBrowserCapture(current.sourceLang, live);
+      if (!browser) return false;
+      session.current = browser;
+      return true;
+    },
+    [stop],
+  );
 
   useEffect(() => {
-    if (!active) {
-      live.current.onLevel(0);
-      live.current.onHearing(false);
-      live.current.onInterim("");
-      return;
-    }
+    if (!options.active) stop();
+  }, [options.active, stop]);
 
-    const handlers = {
-      get onPhraseText() {
-        return live.current.onPhraseText;
-      },
-      get onPhraseAudio() {
-        return live.current.onPhraseAudio;
-      },
-      get onInterim() {
-        return live.current.onInterim;
-      },
-      get onError() {
-        return live.current.onError;
-      },
-      get onLevel() {
-        return live.current.onLevel;
-      },
-      get onHearing() {
-        return live.current.onHearing;
-      },
-    };
-    let cancel = false;
-    let stream: MediaStream | null = null;
-    let meterContext: AudioContext | null = null;
-    const cleaners: (() => void)[] = [];
+  useEffect(() => () => stop(), [stop]);
 
-    const constraints: MediaTrackConstraints = {
-      echoCancellation: true,
-      noiseSuppression: true,
-      autoGainControl: true,
-    };
-    if (deviceId) constraints.deviceId = { exact: deviceId };
+  return { devices, start, stop };
+}
 
-    const start = async () => {
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({ audio: constraints });
-      } catch {
-        if (!cancel) handlers.onError("Microphone permission is blocked. Allow the mic in the browser, then try again.");
+function startBrowserCapture(
+  sourceLang: LangCode,
+  live: { current: CaptureOptions },
+): { stop: () => void } | null {
+  const Ctor = recognitionCtor();
+  if (!Ctor) {
+    live.current.onError("This browser has no speech recognizer. Type the line, or use Chrome, Edge, or Safari.");
+    return null;
+  }
+  const rec = new Ctor();
+  const bound = openSpeechSession(rec, {
+    langTag: speechTag(sourceLang),
+    onInterim: (text) => {
+      live.current.onInterim(text);
+      if (text) live.current.onError("");
+    },
+    onPhrase: (text) => live.current.onPhraseText(text),
+    onError: (message) => live.current.onError(message),
+    onHearing: (hearing) => live.current.onHearing(hearing),
+  });
+  if (!bound.start()) {
+    bound.stop();
+    return null;
+  }
+  return bound;
+}
+
+function startNeuralCapture(
+  options: CaptureOptions,
+  live: { current: CaptureOptions },
+  setDevices: (devices: MediaDeviceInfo[]) => void,
+): { stop: () => void } {
+  let cancel = false;
+  let stream: MediaStream | null = null;
+  let meterContext: AudioContext | null = null;
+  const cleaners: (() => void)[] = [];
+
+  const constraints: MediaTrackConstraints = {
+    echoCancellation: true,
+    noiseSuppression: true,
+    autoGainControl: true,
+  };
+  if (options.deviceId) constraints.deviceId = { exact: options.deviceId };
+
+  if (!navigator.mediaDevices?.getUserMedia) {
+    options.onError("This browser cannot open the selected microphone.");
+    return { stop() {} };
+  }
+
+  // Invoked inside the tap so iOS Safari still treats it as a user gesture.
+  const pending = navigator.mediaDevices.getUserMedia({ audio: constraints });
+  void pending
+    .then(async (opened) => {
+      stream = opened;
+      if (cancel) {
+        opened.getTracks().forEach((track) => track.stop());
         return;
       }
-      if (cancel || !stream) {
-        stream?.getTracks().forEach((track) => track.stop());
-        return;
-      }
-
       const listed = await navigator.mediaDevices.enumerateDevices();
       if (!cancel) setDevices(listed.filter((device) => device.kind === "audioinput"));
 
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (AudioCtx) {
         meterContext = new AudioCtx();
-        const source = meterContext.createMediaStreamSource(stream);
+        const source = meterContext.createMediaStreamSource(opened);
         const analyser = meterContext.createAnalyser();
         analyser.fftSize = 1024;
         source.connect(analyser);
@@ -133,7 +161,7 @@ export function useCapture(options: CaptureOptions) {
         let raf = 0;
         const tick = () => {
           analyser.getByteTimeDomainData(data);
-          handlers.onLevel(Math.min(1, rmsOf(data) * 3.4));
+          live.current.onLevel(Math.min(1, rmsOf(data) * 3.4));
           raf = requestAnimationFrame(tick);
         };
         tick();
@@ -142,34 +170,30 @@ export function useCapture(options: CaptureOptions) {
           source.disconnect();
         });
       }
+      cleaners.push(startVadRecorder(opened, live, () => cancel));
+    })
+    .catch(() => {
+      if (!cancel) options.onError("Microphone permission is blocked. Allow the mic in the browser, then try again.");
+    });
 
-      const canRecord = mode === "neural" && typeof MediaRecorder !== "undefined";
-      if (canRecord) cleaners.push(startVadRecorder(stream, handlers, () => cancel));
-      else cleaners.push(startBrowserSpeech(sourceLang, handlers, () => cancel));
-    };
-
-    void start();
-    return () => {
+  return {
+    stop() {
       cancel = true;
       for (const clean of cleaners) clean();
       stream?.getTracks().forEach((track) => track.stop());
       void meterContext?.close();
-      live.current.onLevel(0);
-      live.current.onHearing(false);
-    };
-  }, [active, mode, deviceId, sourceLang]);
-
-  return { devices };
+    },
+  };
 }
 
 function startVadRecorder(
   stream: MediaStream,
-  handlers: Pick<CaptureOptions, "onPhraseAudio" | "onHearing" | "onError">,
+  live: { current: CaptureOptions },
   cancelled: () => boolean,
 ): () => void {
   const AudioCtx = window.AudioContext || window.webkitAudioContext;
   if (!AudioCtx) {
-    handlers.onError("This browser cannot record the selected audio device.");
+    live.current.onError("This browser cannot record the selected audio device.");
     return () => undefined;
   }
   const context = new AudioCtx();
@@ -203,7 +227,7 @@ function startVadRecorder(
       const blob = new Blob(chunks, { type: activeRecorder.mimeType || mime || "audio/webm" });
       chunks = [];
       recorder = null;
-      if (!discard && blob.size > 200) handlers.onPhraseAudio(blob);
+      if (!discard && blob.size > 200) live.current.onPhraseAudio(blob);
     };
     activeRecorder.start();
   };
@@ -214,13 +238,13 @@ function startVadRecorder(
     const step = vadStep(vad, rmsOf(data), performance.now());
     vad = step.state;
     if (step.event === "start") {
-      handlers.onHearing(true);
+      live.current.onHearing(true);
       begin();
     } else if (step.event === "end" || step.event === "force-end") {
-      handlers.onHearing(false);
+      live.current.onHearing(false);
       finish(false);
     } else if (step.event === "cancel") {
-      handlers.onHearing(false);
+      live.current.onHearing(false);
       finish(true);
     }
     raf = requestAnimationFrame(tick);
@@ -232,94 +256,5 @@ function startVadRecorder(
     finish(true);
     source.disconnect();
     void context.close();
-  };
-}
-
-function startBrowserSpeech(
-  sourceLang: LangCode,
-  handlers: Pick<CaptureOptions, "onPhraseText" | "onInterim" | "onError">,
-  cancelled: () => boolean,
-): () => void {
-  const Ctor = recognitionCtor();
-  if (!Ctor) {
-    handlers.onError("This browser has no speech recognizer. Type the line, or use Chrome, Edge, or Safari.");
-    return () => undefined;
-  }
-  const rec = new Ctor();
-  rec.continuous = true;
-  rec.interimResults = true;
-  rec.lang = speechTag(sourceLang);
-  let segmenter = createSegmenterState();
-  let last = { finals: "", interim: "" };
-  let seenInterim = "";
-  let changedAt = Date.now();
-  let stopped = false;
-
-  const apply = (ended: boolean) => {
-    if (last.interim !== seenInterim) {
-      seenInterim = last.interim;
-      changedAt = Date.now();
-    }
-    const flush = ended ? "end" : Date.now() - changedAt >= 800 ? "pause" : "off";
-    const result = consumeRecognition(segmenter, {
-      finals: last.finals,
-      interim: last.interim,
-      flush,
-    });
-    segmenter = result.state;
-    for (const phrase of result.phrases) handlers.onPhraseText(phrase);
-    handlers.onInterim(result.interim);
-  };
-
-  rec.onresult = (event) => {
-    let finals = "";
-    let interim = "";
-    for (let index = 0; index < event.results.length; index += 1) {
-      const piece = event.results[index]?.[0]?.transcript ?? "";
-      if (event.results[index]?.isFinal) finals += `${piece} `;
-      else interim += piece;
-    }
-    last = { finals, interim };
-    const latest = event.results[event.results.length - 1];
-    apply(Boolean(latest?.isFinal));
-  };
-  rec.onerror = (event) => {
-    const code = event.error ?? "";
-    if (code === "no-speech" || code === "aborted") return;
-    if (code === "not-allowed" || code === "service-not-allowed") {
-      stopped = true;
-      handlers.onError("Microphone permission is blocked. Allow the mic in the browser, then enable it again.");
-    }
-  };
-  rec.onend = () => {
-    apply(true);
-    segmenter = createSegmenterState();
-    last = { finals: "", interim: "" };
-    if (!stopped && !cancelled()) {
-      try {
-        rec.start();
-      } catch {
-        /* already started */
-      }
-    }
-  };
-
-  try {
-    rec.start();
-  } catch {
-    handlers.onError("Could not start speech recognition.");
-    return () => undefined;
-  }
-
-  const timer = window.setInterval(() => apply(false), 250);
-  return () => {
-    stopped = true;
-    window.clearInterval(timer);
-    rec.onend = null;
-    try {
-      rec.abort();
-    } catch {
-      /* already stopped */
-    }
   };
 }

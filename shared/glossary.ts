@@ -62,7 +62,9 @@ export function protectTerms(input: string, glossary: readonly string[]): Protec
 export function restoreTerms(text: string, tokens: readonly GlossaryToken[]): string {
   let restored = text;
   for (const { token, term } of tokens) {
-    restored = restored.replaceAll(token, term);
+    // Translators sometimes glue a suffix onto the placeholder ("XHTERM00X-et").
+    const pattern = new RegExp(`${escapeRegExp(token)}(?:-[\\p{L}]{1,16})?`, "giu");
+    restored = restored.replace(pattern, term);
   }
   return restored;
 }

@@ -8,9 +8,11 @@ import { createChainMap } from "../shared/chain";
 import { enginesFromEnv, type EngineSelection, type VoiceEngine } from "../shared/engines";
 import { isLangCode, type LangCode } from "../shared/languages";
 import { createRoomStore, normalizeRoomCode, type RoomStore } from "../shared/rooms";
-import { translateText } from "../shared/translate";
+import { translateText, type FreeTranslator } from "../shared/translate";
 import type { ServerMessage, WireSegment } from "../shared/wire";
 import { elevenSpeak } from "./elevenlabs";
+import { translateFreeChain } from "./freeTranslate";
+import { synthesizeFree } from "./freeVoice";
 import { openaiComplete, openaiSpeak, openaiTranscribe } from "./openai";
 
 export interface Synthesis {
@@ -22,7 +24,11 @@ export interface Synthesis {
 export interface AppDeps {
   env?: NodeJS.ProcessEnv;
   store?: RoomStore;
+  /** When false, skip Google/MyMemory/Edge so unit tests stay offline. Defaults to on. */
+  freeProviders?: boolean;
   complete?: (system: string, user: string) => Promise<string>;
+  translateFree?: FreeTranslator;
+  freeSpeak?: (text: string, lang: LangCode) => Promise<{ engine: "edge" | "google"; audio: Buffer }>;
   synthesize?: (text: string, lang: LangCode) => Promise<Synthesis>;
   transcribe?: (audio: Buffer, mime: string, lang: LangCode) => Promise<string>;
 }
@@ -52,6 +58,14 @@ export function createApp(deps: AppDeps = {}) {
   const env = deps.env ?? process.env;
   const store = deps.store ?? createRoomStore();
   const engines: EngineSelection = enginesFromEnv(env);
+  let voiceDegraded = false;
+
+  function publicEngines(): EngineSelection {
+    if (voiceDegraded && engines.voiceLabel === "Free Live AI Voice") {
+      return { ...engines, voiceEngine: "browser", voiceLabel: "Browser Fallback" };
+    }
+    return engines;
+  }
   const enqueue = createChainMap();
   const clients = new Set<Client>();
   const audio = new Map<string, AudioFile>();
@@ -96,9 +110,7 @@ export function createApp(deps: AppDeps = {}) {
       targetLang: room.targetLang,
       glossary: room.glossary,
       segments: room.segments,
-      voiceEngine: engines.voiceEngine,
-      translationEngine: engines.translationEngine,
-      voiceLabel: engines.voiceLabel,
+      ...publicEngines(),
     };
   }
 
@@ -113,8 +125,14 @@ export function createApp(deps: AppDeps = {}) {
         const bytes = await elevenSpeak(env, text);
         return { engine: "elevenlabs", audio: bytes, contentType: "audio/mpeg" };
       }
+      if (deps.freeProviders !== false) {
+        const spoken = await (deps.freeSpeak ?? synthesizeFree)(text, lang);
+        voiceDegraded = false;
+        return { engine: spoken.engine, audio: spoken.audio, contentType: "audio/mpeg" };
+      }
     } catch (error) {
       console.error(`[stagevoice] voice failed: ${error instanceof Error ? error.message : "error"}`);
+      if (engines.voiceLabel === "Free Live AI Voice") voiceDegraded = true;
     }
     return { engine: "browser", audio: null, contentType: null };
   }
@@ -125,16 +143,16 @@ export function createApp(deps: AppDeps = {}) {
     targetLang: LangCode,
     glossary?: readonly string[],
   ) {
+    const neural = engines.translationEngine === "openai";
+    const free = !neural && (deps.freeProviders !== false || Boolean(deps.translateFree));
     return translateText({
       text,
       sourceLang,
       targetLang,
       glossary,
-      mode: engines.translationEngine,
-      complete:
-        engines.translationEngine === "openai"
-          ? (deps.complete ?? ((system, user) => openaiComplete(env, system, user)))
-          : undefined,
+      mode: neural ? "openai" : free ? "free" : "offline",
+      complete: neural ? (deps.complete ?? ((system, user) => openaiComplete(env, system, user))) : undefined,
+      freeTranslate: free ? (deps.translateFree ?? translateFreeChain) : undefined,
     });
   }
 
@@ -165,7 +183,7 @@ export function createApp(deps: AppDeps = {}) {
   }
 
   app.get("/api/health", (_req, res) => {
-    res.json({ ok: true, ...engines });
+    res.json({ ok: true, ...publicEngines() });
   });
 
   app.post("/api/rooms", (req, res) => {
@@ -182,7 +200,7 @@ export function createApp(deps: AppDeps = {}) {
       targetLang: isLangCode(body.targetLang) ? body.targetLang : "hu",
       glossary,
     });
-    res.status(201).json({ ...room, ...engines, joinPath: `/listen/${room.code}` });
+    res.status(201).json({ ...room, ...publicEngines(), joinPath: `/listen/${room.code}` });
   });
 
   app.get("/api/rooms/:code", (req, res) => {
@@ -192,7 +210,7 @@ export function createApp(deps: AppDeps = {}) {
       res.status(404).json({ error: "not-found", message: "That room code is not active." });
       return;
     }
-    res.json({ ...room, ...engines, joinPath: `/listen/${room.code}` });
+    res.json({ ...room, ...publicEngines(), joinPath: `/listen/${room.code}` });
   });
 
   app.put("/api/rooms/:code/glossary", (req, res) => {

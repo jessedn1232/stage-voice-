@@ -7,16 +7,21 @@ export function useHealth(): Health | null {
   const [health, setHealth] = useState<Health | null>(null);
   useEffect(() => {
     let cancel = false;
-    fetch("/api/health")
-      .then((response) => response.json() as Promise<Health>)
-      .then((data) => {
-        if (!cancel) setHealth(data);
-      })
-      .catch(() => {
-        if (!cancel) setHealth(null);
-      });
+    const load = () => {
+      fetch("/api/health")
+        .then((response) => response.json() as Promise<Health>)
+        .then((data) => {
+          if (!cancel) setHealth(data);
+        })
+        .catch(() => {
+          if (!cancel) setHealth(null);
+        });
+    };
+    load();
+    const timer = window.setInterval(load, 5000);
     return () => {
       cancel = true;
+      window.clearInterval(timer);
     };
   }, []);
   return health;

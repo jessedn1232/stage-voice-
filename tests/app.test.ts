@@ -6,7 +6,7 @@ import { demoPhrase } from "../shared/phrasebook";
 import type { ServerMessage, WireSegment } from "../shared/wire";
 
 async function listen(deps: AppDeps = {}) {
-  const created = createApp({ env: {}, ...deps });
+  const created = createApp({ env: {}, freeProviders: false, ...deps });
   await new Promise<void>((resolve) => {
     created.server.listen(0, "127.0.0.1", () => resolve());
   });
@@ -45,10 +45,10 @@ describe("broadcast server", () => {
     await app.close();
   });
 
-  it("reports browser fallback when no keys are set", async () => {
+  it("reports free live voice when no keys are set", async () => {
     const health = (await (await fetch(`${app.base}/api/health`)).json()) as { voiceLabel: string; voiceEngine: string };
-    expect(health.voiceLabel).toBe("Browser Fallback");
-    expect(health.voiceEngine).toBe("browser");
+    expect(health.voiceLabel).toBe("Free Live AI Voice");
+    expect(health.voiceEngine).toBe("edge");
   });
 
   it("creates a room, counts a listener, and broadcasts the demo translation", async () => {
@@ -211,5 +211,90 @@ describe("neural path with injected providers", () => {
     expect(response.status).toBe(200);
     expect(body.segment.sourceText).toBe("Thank you.");
     expect(body.segment.translatedText).toBe("Köszönöm.");
+  });
+});
+
+describe("free live translation and voice", () => {
+  const ctx = listen({
+    freeProviders: true,
+    translateFree: async (text) => ({
+      text: text.replace(/XHTERM\d{2}X/g, (token) => `${token}-et`).replace("helps", "segít"),
+      engine: "google",
+    }),
+    freeSpeak: async () => ({ engine: "edge", audio: Buffer.from("free-mp3") }),
+  });
+  let app: Awaited<typeof ctx>;
+
+  beforeAll(async () => {
+    app = await ctx;
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it("translates arbitrary speech, keeps glossary terms, and serves neural audio", async () => {
+    const health = (await (await fetch(`${app.base}/api/health`)).json()) as { voiceLabel: string; voiceEngine: string };
+    expect(health.voiceLabel).toBe("Free Live AI Voice");
+    expect(health.voiceEngine).toBe("edge");
+
+    const response = await fetch(`${app.base}/api/interpret`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text: "The Elite Pack helps Diamond members of Vital Health and Vital Sense.",
+        sourceLang: "en",
+        targetLang: "hu",
+        glossary: ["Elite Pack", "Diamond", "Vital Health", "Vital Sense"],
+      }),
+    });
+    const body = (await response.json()) as { segment: WireSegment };
+    expect(response.status).toBe(200);
+    expect(body.segment.translationEngine).toBe("google");
+    expect(body.segment.voiceEngine).toBe("edge");
+    expect(body.segment.translatedText).toContain("Elite Pack");
+    expect(body.segment.translatedText).toContain("Diamond");
+    expect(body.segment.translatedText).toContain("Vital Health");
+    expect(body.segment.translatedText).toContain("Vital Sense");
+    expect(body.segment.translatedText).toContain("segít");
+    expect(body.segment.translatedText).not.toContain("XHTERM");
+    expect(body.segment.audioUrl).toMatch(/^\/api\/audio\//);
+    const audio = await fetch(`${app.base}${body.segment.audioUrl}`);
+    expect(audio.headers.get("content-type")).toContain("audio/mpeg");
+    expect(Buffer.from(await audio.arrayBuffer()).toString()).toBe("free-mp3");
+  });
+});
+
+describe("free voice falls back without breaking playback", () => {
+  const ctx = listen({
+    freeProviders: true,
+    translateFree: async () => ({ text: "Köszönöm szépen.", engine: "mymemory" }),
+    freeSpeak: async () => {
+      throw new Error("tts down");
+    },
+  });
+  let app: Awaited<typeof ctx>;
+
+  beforeAll(async () => {
+    app = await ctx;
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it("returns the translation with browser speech when neural TTS fails", async () => {
+    const response = await fetch(`${app.base}/api/interpret`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "Thanks everyone for coming tonight.", sourceLang: "en", targetLang: "hu" }),
+    });
+    const body = (await response.json()) as { segment: WireSegment };
+    expect(response.status).toBe(200);
+    expect(body.segment.translatedText).toBe("Köszönöm szépen.");
+    expect(body.segment.voiceEngine).toBe("browser");
+    expect(body.segment.audioUrl).toBeNull();
+    const health = (await (await fetch(`${app.base}/api/health`)).json()) as { voiceLabel: string };
+    expect(health.voiceLabel).toBe("Browser Fallback");
   });
 });

@@ -35,6 +35,12 @@ describe("glossary", () => {
     expect(restored).not.toContain("XHTERM");
   });
 
+  it("drops a suffix a translator glued onto the placeholder", () => {
+    const protectedText = protectTerms("Welcome Vital Health guests", ["Vital Health"]);
+    const restored = restoreTerms(protectedText.text.replace(protectedText.tokens[0].token, `${protectedText.tokens[0].token}-et`), protectedText.tokens);
+    expect(restored).toBe("Welcome Vital Health guests");
+  });
+
   it("does not treat a longer word as the brand", () => {
     const protectedText = protectTerms("Vital Healthcare launched", ["Vital Health"]);
     expect(protectedText.text).toBe("Vital Healthcare launched");

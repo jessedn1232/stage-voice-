@@ -1,6 +1,7 @@
-import { useState } from "react";
-import { langLabel, type LangCode } from "@shared/languages";
+import { useEffect, useRef, useState } from "react";
+import { langLabel, speechTag, type LangCode } from "@shared/languages";
 import { demoPhrase } from "@shared/phrasebook";
+import { openSpeechSession, type SpeechRecognitionLike } from "@shared/speechSession";
 import type { WireSegment } from "@shared/wire";
 import { api } from "../api";
 import { GlossaryEditor } from "../components/GlossaryEditor";
@@ -8,26 +9,6 @@ import { LanguagePair } from "../components/LanguagePair";
 import { VoiceControls } from "../components/VoiceControls";
 import { useSpeaker } from "../hooks/useSpeaker";
 import { loadGlossary, saveGlossary } from "../lib/glossaryStore";
-import { speechTag } from "@shared/languages";
-import { consumeRecognition, createSegmenterState, type SegmenterState } from "@shared/segmenter";
-
-interface Rec {
-  lang: string;
-  continuous: boolean;
-  interimResults: boolean;
-  onresult: ((event: RecEvent) => void) | null;
-  onerror: ((event: { error?: string }) => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  abort: () => void;
-}
-
-interface RecEvent {
-  results: {
-    length: number;
-    [index: number]: { isFinal: boolean; [index: number]: { transcript: string } };
-  };
-}
 
 interface Turn {
   id: string;
@@ -48,11 +29,11 @@ export function InterpretPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [showGlossary, setShowGlossary] = useState(false);
-  const session = useState<{ stop: () => void } | null>(null);
-  const recognizer = session[0];
-  const setRecognizer = session[1];
+  const sessionRef = useRef<{ stop: () => void } | null>(null);
 
   const latest = turns[0];
+
+  useEffect(() => () => sessionRef.current?.stop(), []);
 
   async function translateLine(text: string, spoken: LangCode, heard: LangCode) {
     setBusy(true);
@@ -88,104 +69,53 @@ export function InterpretPage() {
   }
 
   function stopListening() {
-    recognizer?.stop();
-    setRecognizer(null);
+    sessionRef.current?.stop();
+    sessionRef.current = null;
     setListening(false);
     setInterim("");
   }
 
-  function startListening(spoken: LangCode, heard: LangCode) {
+  function startListening(spoken: LangCode, heard: LangCode): boolean {
+    stopListening();
     const host = window as unknown as {
-      SpeechRecognition?: new () => Rec;
-      webkitSpeechRecognition?: new () => Rec;
+      SpeechRecognition?: new () => SpeechRecognitionLike;
+      webkitSpeechRecognition?: new () => SpeechRecognitionLike;
     };
     const Ctor = host.SpeechRecognition ?? host.webkitSpeechRecognition;
     if (!Ctor) {
       setError("This browser has no speech recognizer. Use Try sample phrase, or open Chrome, Edge, or Safari.");
-      return;
+      return false;
     }
     const rec = new Ctor();
-    rec.continuous = true;
-    rec.interimResults = true;
-    rec.lang = speechTag(spoken);
-    let segmenter: SegmenterState = createSegmenterState();
-    let last = { finals: "", interim: "" };
-    let seen = "";
-    let changedAt = Date.now();
-    let stopped = false;
-
-    const apply = (ended: boolean) => {
-      if (last.interim !== seen) {
-        seen = last.interim;
-        changedAt = Date.now();
-      }
-      const flush = ended ? "end" : Date.now() - changedAt >= 800 ? "pause" : "off";
-      const result = consumeRecognition(segmenter, { finals: last.finals, interim: last.interim, flush });
-      segmenter = result.state;
-      setInterim(result.interim);
-      for (const phrase of result.phrases) void translateLine(phrase, spoken, heard);
-    };
-
-    rec.onresult = (event) => {
-      let finals = "";
-      let interimText = "";
-      for (let index = 0; index < event.results.length; index += 1) {
-        const piece = event.results[index]?.[0]?.transcript ?? "";
-        if (event.results[index]?.isFinal) finals += `${piece} `;
-        else interimText += piece;
-      }
-      last = { finals, interim: interimText };
-      apply(Boolean(event.results[event.results.length - 1]?.isFinal));
-    };
-    rec.onerror = (event) => {
-      if (event.error === "not-allowed") {
-        stopped = true;
-        setError("Microphone permission is blocked.");
-        setListening(false);
-      }
-    };
-    rec.onend = () => {
-      apply(true);
-      segmenter = createSegmenterState();
-      last = { finals: "", interim: "" };
-      if (!stopped) {
-        try {
-          rec.start();
-        } catch {
-          /* already started */
-        }
-      }
-    };
-    try {
-      rec.start();
-    } catch {
-      setError("Could not start the microphone.");
-      return;
-    }
-    const timer = window.setInterval(() => apply(false), 250);
-    setRecognizer({
-      stop: () => {
-        stopped = true;
-        window.clearInterval(timer);
-        rec.onend = null;
-        try {
-          rec.abort();
-        } catch {
-          /* already stopped */
-        }
+    const session = openSpeechSession(rec, {
+      langTag: speechTag(spoken),
+      onInterim: (text) => {
+        setInterim(text);
+        if (text) setError("");
       },
+      onPhrase: (phrase) => {
+        void translateLine(phrase, spoken, heard);
+      },
+      onError: (message) => setError(message),
+      onHearing: () => undefined,
     });
+    if (!session.start()) {
+      session.stop();
+      return false;
+    }
+    sessionRef.current = session;
     setListening(true);
+    return true;
   }
 
-  async function onMic() {
+  function onMic() {
     setError("");
-    await speaker.unlock();
     if (listening) {
       stopListening();
       return;
     }
-    startListening(source, target);
+    if (!startListening(source, target)) return;
+    void speaker.unlock();
   }
 
   function onFlip() {
@@ -224,7 +154,7 @@ export function InterpretPage() {
         <p className="now-kicker">{busy ? "Translating" : listening ? "Listening" : "Face to face"}</p>
         <h1 data-testid="interpret-translation">{latest?.translation ?? (interim || "Tap the mic and speak.")}</h1>
         <p className="now-source" data-testid="interpret-source">
-          {latest?.source ?? (interim ? "Hearing…" : `${langLabel(source)} → ${langLabel(target)}`)}
+          {interim || latest?.source || `${langLabel(source)} → ${langLabel(target)}`}
         </p>
       </article>
 
@@ -233,7 +163,7 @@ export function InterpretPage() {
         className={listening ? "mic live" : "mic"}
         data-testid="mic-button"
         aria-pressed={listening}
-        onClick={() => void onMic()}
+        onClick={onMic}
       >
         <svg viewBox="0 0 24 24" aria-hidden>
           <path

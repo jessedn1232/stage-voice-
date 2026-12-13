@@ -61,6 +61,60 @@ describe("translation", () => {
     }
   });
 
+  it("translates free speech through an injected provider and keeps brand spelling", async () => {
+    const result = await translateText({
+      text: "Please welcome Vital Health and try Vital Sense tonight.",
+      sourceLang: "en",
+      targetLang: "hu",
+      glossary: ["Vital Health", "Vital Sense"],
+      mode: "free",
+      freeTranslate: async (text) => ({
+        text: text
+          .replace(/XHTERM\d{2}X/g, (token) => `${token}-et`)
+          .replace("Please welcome", "Kérjük, üdvözölje")
+          .replace("and try", "és próbálja ki")
+          .replace("tonight.", "ma este."),
+        engine: "google",
+      }),
+    });
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.engine).toBe("google");
+      expect(result.text).toContain("Vital Health");
+      expect(result.text).toContain("Vital Sense");
+      expect(result.text).not.toContain("XHTERM");
+      expect(result.text).not.toContain("OPENAI_API_KEY");
+    }
+  });
+
+  it("uses the phrasebook when free translation is offline, and does not ask for an API key", async () => {
+    const known = await translateText({
+      text: demoPhrase("en"),
+      sourceLang: "en",
+      targetLang: "hu",
+      mode: "free",
+      freeTranslate: async () => {
+        throw new Error("offline");
+      },
+    });
+    expect(known.ok).toBe(true);
+    if (known.ok) expect(known.text).toBe(demoPhrase("hu"));
+    const unknown = await translateText({
+      text: "The quarterly forecast changed overnight.",
+      sourceLang: "en",
+      targetLang: "hu",
+      mode: "free",
+      freeTranslate: async () => {
+        throw new Error("offline");
+      },
+    });
+    expect(unknown.ok).toBe(false);
+    if (!unknown.ok) {
+      expect(unknown.error).toBe("failed");
+      expect(unknown.message).not.toContain("OPENAI_API_KEY");
+    }
+  });
+
   it("tells the model to preserve placeholder tokens", () => {
     const prompt = buildSystemPrompt("en", "hu", ["XHTERM00X"]);
     expect(prompt).toContain("Hungarian");

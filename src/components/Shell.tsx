@@ -6,7 +6,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const health = useHealth();
   const location = useLocation();
   const quiet = location.pathname.startsWith("/listen/");
-  const neural = health?.voiceLabel === "Neural AI Voice";
+  const neural = health?.voiceLabel === "Neural AI Voice" || health?.voiceLabel === "Free Live AI Voice";
   const label = health?.voiceLabel ?? "Checking voice…";
 
   return (

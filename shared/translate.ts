@@ -17,6 +17,17 @@ export type TranslateFailure = {
 
 export type TranslateResult = TranslateSuccess | TranslateFailure;
 
+export interface FreeTranslation {
+  text: string;
+  engine: "google" | "mymemory";
+}
+
+export type FreeTranslator = (
+  text: string,
+  sourceLang: LangCode,
+  targetLang: LangCode,
+) => Promise<FreeTranslation>;
+
 export function buildSystemPrompt(source: LangCode, target: LangCode, tokens: readonly string[]): string {
   const tokenLine = tokens.length
     ? `Keep these placeholder tokens exactly as written, including digits: ${tokens.join(", ")}. They stand for brand names and must not be translated, corrected, or split.`
@@ -45,8 +56,9 @@ export async function translateText(input: {
   sourceLang: LangCode;
   targetLang: LangCode;
   glossary?: readonly string[];
-  mode: TranslationEngine;
+  mode: TranslationEngine | "free";
   complete?: (system: string, user: string) => Promise<string>;
+  freeTranslate?: FreeTranslator;
 }): Promise<TranslateResult> {
   const text = input.text.replace(/\s+/g, " ").trim();
   if (!text) {
@@ -60,6 +72,26 @@ export async function translateText(input: {
   }
 
   const glossary = normalizeGlossary(input.glossary ? [...input.glossary] : undefined);
+
+  if (input.mode === "free") {
+    const protectedText = protectTerms(text, glossary);
+    if (input.freeTranslate) {
+      try {
+        const translated = await input.freeTranslate(protectedText.text, input.sourceLang, input.targetLang);
+        const restored = restoreTerms(stripWrappingQuotes(translated.text), protectedText.tokens).trim();
+        if (restored) return { ok: true, text: restored, engine: translated.engine };
+      } catch {
+        /* phrasebook below covers a dead network */
+      }
+    }
+    const phrase = lookupPhrase(text, input.sourceLang, input.targetLang);
+    if (phrase) return { ok: true, text: phrase, engine: "offline" };
+    return {
+      ok: false,
+      error: "failed",
+      message: "Live translation is unreachable right now. Try that line again.",
+    };
+  }
 
   if (input.mode === "offline") {
     const phrase = lookupPhrase(text, input.sourceLang, input.targetLang);

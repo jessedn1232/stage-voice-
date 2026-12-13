@@ -3,11 +3,11 @@ import { selectEngines } from "../shared/engines";
 import { createChainMap } from "../shared/chain";
 
 describe("voice engines", () => {
-  it("picks neural voice when a key exists and browser voice otherwise", () => {
+  it("picks neural voice when a key exists and free live voice otherwise", () => {
     expect(selectEngines({ openai: false, elevenlabs: false })).toMatchObject({
-      translationEngine: "offline",
-      voiceEngine: "browser",
-      voiceLabel: "Browser Fallback",
+      translationEngine: "google",
+      voiceEngine: "edge",
+      voiceLabel: "Free Live AI Voice",
     });
     expect(selectEngines({ openai: true, elevenlabs: true, voiceProvider: "auto" })).toMatchObject({
       translationEngine: "openai",

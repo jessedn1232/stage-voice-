@@ -1,6 +1,6 @@
-export type VoiceEngine = "openai" | "elevenlabs" | "browser";
-export type TranslationEngine = "openai" | "offline";
-export type VoiceLabel = "Neural AI Voice" | "Browser Fallback";
+export type VoiceEngine = "openai" | "elevenlabs" | "edge" | "google" | "browser";
+export type TranslationEngine = "openai" | "google" | "mymemory" | "offline";
+export type VoiceLabel = "Neural AI Voice" | "Free Live AI Voice" | "Browser Fallback";
 
 export interface EngineSelection {
   translationEngine: TranslationEngine;
@@ -16,16 +16,19 @@ export function selectEngines(input: {
   voiceProvider?: string;
 }): EngineSelection {
   const prefer = (input.voiceProvider ?? "auto").toLowerCase();
-  let voiceEngine: VoiceEngine = "browser";
+  let voiceEngine: VoiceEngine = "edge";
   if (prefer === "elevenlabs" && input.elevenlabs) voiceEngine = "elevenlabs";
   else if (prefer === "openai" && input.openai) voiceEngine = "openai";
   else if (input.openai) voiceEngine = "openai";
   else if (input.elevenlabs) voiceEngine = "elevenlabs";
 
+  const voiceLabel: VoiceLabel =
+    voiceEngine === "openai" || voiceEngine === "elevenlabs" ? "Neural AI Voice" : "Free Live AI Voice";
+
   return {
-    translationEngine: input.openai ? "openai" : "offline",
+    translationEngine: input.openai ? "openai" : "google",
     voiceEngine,
-    voiceLabel: voiceEngine === "browser" ? "Browser Fallback" : "Neural AI Voice",
+    voiceLabel,
     openai: input.openai,
     elevenlabs: input.elevenlabs,
   };
