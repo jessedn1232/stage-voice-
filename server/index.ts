@@ -10,7 +10,7 @@ const port = Number(process.env.PORT || 8787);
 listen(server, port)
   .then(() => {
     const engines = enginesFromEnv(process.env);
-    console.log(`StageVoice listening on http://0.0.0.0:${port} (${engines.voiceLabel})`);
+    console.log(`Vital Voice listening on http://0.0.0.0:${port} (${engines.voiceLabel})`);
   })
   .catch((error: unknown) => {
     console.error(error);

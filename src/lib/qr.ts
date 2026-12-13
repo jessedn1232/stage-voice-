@@ -9,6 +9,6 @@ export function qrDataUrl(text: string): Promise<string> {
     errorCorrectionLevel: "H",
     margin: 2,
     width: 800,
-    color: { dark: "#16130e", light: "#fffaf3" },
+    color: { dark: "#07130d", light: "#f3f1e6" },
   });
 }

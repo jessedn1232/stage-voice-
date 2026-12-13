@@ -188,7 +188,7 @@ export function InterpretPage() {
           />
           <path d="M6 11a6 6 0 0 0 12 0M12 17v4M8 21h8" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
         </svg>
-        <span>{voicing ? "Speaking…" : listening ? "Listening" : "Tap to listen"}</span>
+        <span>{voicing ? "Speaking…" : listening ? "Listening" : "Tap to Listen"}</span>
       </button>
 
       <button
@@ -200,7 +200,7 @@ export function InterpretPage() {
           void translateLine(demoPhrase(source), source, target);
         }}
       >
-        Try sample phrase
+        Try Sample Phrase
       </button>
 
       <VoiceControls enabled={speaker.enabled} rate={speaker.rate} onEnabled={speaker.setEnabled} onRate={speaker.setRate} />
@@ -235,7 +235,7 @@ export function InterpretPage() {
       ) : null}
 
       <button type="button" className="textish" onClick={() => setShowGlossary((value) => !value)}>
-        {showGlossary ? "Hide glossary" : "Brand glossary"}
+        {showGlossary ? "Hide Glossary" : "Brand Glossary"}
       </button>
       {showGlossary ? (
         <GlossaryEditor

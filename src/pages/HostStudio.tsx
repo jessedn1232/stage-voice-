@@ -12,6 +12,7 @@ import { useCapture } from "../hooks/useCapture";
 import { useHealth } from "../hooks/useHealth";
 import { useRoom } from "../hooks/useRoom";
 import { loadGlossary, saveGlossary } from "../lib/glossaryStore";
+import { Mark } from "../components/Mark";
 import { joinUrl, qrDataUrl } from "../lib/qr";
 import { unlockAudioSync } from "../lib/speaker";
 
@@ -231,8 +232,8 @@ export function HostStudio() {
         <p className="eyebrow">Host studio</p>
         <h1>Open a live room</h1>
         <p className="lede">The audience joins with a code. You can test the whole path with the demo phrase before anyone scans.</p>
-        <button type="button" className="btn amber xl" data-testid="start-session" disabled={creating} onClick={() => void startRoom()}>
-          {creating ? "Opening the room…" : "Start live session"}
+        <button type="button" className="btn primary xl" data-testid="start-session" disabled={creating} onClick={() => void startRoom()}>
+          {creating ? "Opening the Room…" : <>Start Live Session <span className="arrow" aria-hidden="true">→</span></>}
         </button>
         {error ? <p className="banner">{error}</p> : null}
       </section>
@@ -243,8 +244,8 @@ export function HostStudio() {
     return (
       <section className="empty-studio">
         <h1>This room is not active</h1>
-        <button type="button" className="btn amber" onClick={() => navigate("/host")}>
-          Start a new session
+        <button type="button" className="btn primary" onClick={() => navigate("/host")}>
+          Start a New Session <span className="arrow" aria-hidden="true">→</span>
         </button>
       </section>
     );
@@ -270,10 +271,10 @@ export function HostStudio() {
           <p className="join-link">{link}</p>
           <div className="row">
             <button type="button" className="btn ghost" onClick={() => void copyLink()}>
-              {copied ? "Copied" : "Copy join link"}
+              {copied ? "Copied" : "Copy Join Link"}
             </button>
-            <button type="button" className="btn amber" data-testid="show-qr" onClick={() => setStage(true)}>
-              Show QR on stage
+            <button type="button" className="btn green" data-testid="show-qr" onClick={() => setStage(true)}>
+              Show QR on Stage
             </button>
           </div>
         </div>
@@ -323,7 +324,7 @@ export function HostStudio() {
           <div className="row">
             <button
               type="button"
-              className="btn amber"
+              className="btn green"
               data-testid="mic-toggle"
               aria-pressed={micOn}
               disabled={paused}
@@ -337,10 +338,10 @@ export function HostStudio() {
                 if (startCapture({ mode, sourceLang, deviceId })) setMicOn(true);
               }}
             >
-              {micOn ? "Stop microphone" : "Enable microphone"}
+              {micOn ? "Stop Microphone" : "Enable Microphone"}
             </button>
             <button type="button" className="btn ghost" data-testid="pause-toggle" onClick={() => void togglePause()}>
-              {paused ? "Resume broadcast" : "Pause broadcast"}
+              {paused ? "Resume Broadcast" : "Pause Broadcast"}
             </button>
           </div>
           {interim ? (
@@ -369,11 +370,11 @@ export function HostStudio() {
           />
           <div className="row">
             <button type="submit" className="btn ghost" disabled={paused || busy || !draft.trim()}>
-              Broadcast text
+              Broadcast Text
             </button>
             <button
               type="button"
-              className="btn amber"
+              className="btn green"
               data-testid="send-demo"
               disabled={paused || busy}
               onClick={() => {
@@ -424,6 +425,12 @@ export function HostStudio() {
           </button>
           <div className="stage-card">
             <img src={qr} alt={`QR code to join room ${code}`} />
+            <p className="stage-brand">
+              <Mark />
+              <span className="wordmark">
+                Vital <span className="voice">Voice</span>
+              </span>
+            </p>
             <p className="stage-code">{code}</p>
             <p>Scan to listen on headphones</p>
           </div>

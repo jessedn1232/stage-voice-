@@ -2,6 +2,7 @@ import { NavLink, useLocation } from "react-router-dom";
 import type { ReactNode } from "react";
 import { useHealth } from "../hooks/useHealth";
 import { InstallPrompt } from "./InstallPrompt";
+import { Mark } from "./Mark";
 
 export function Shell({ children }: { children: ReactNode }) {
   const health = useHealth();
@@ -13,15 +14,15 @@ export function Shell({ children }: { children: ReactNode }) {
   return (
     <div className="shell">
       <header className="topbar">
-        <NavLink to="/" end className="brand" aria-label="StageVoice home">
-          <span className="mark" aria-hidden />
-          <span>
-            Stage<span>Voice</span>
+        <NavLink to="/" end className="brand" aria-label="Vital Voice home">
+          <Mark />
+          <span className="wordmark">
+            Vital <span className="voice">Voice</span>
           </span>
         </NavLink>
         {quiet ? null : (
           <nav className="modes" aria-label="Modes">
-            <NavLink to="/host">Live event</NavLink>
+            <NavLink to="/host">Live Event</NavLink>
             <NavLink to="/listen">Headphones</NavLink>
             <NavLink to="/interpret">1-on-1</NavLink>
           </nav>
@@ -41,6 +42,15 @@ export function Shell({ children }: { children: ReactNode }) {
       </header>
       <InstallPrompt />
       <main>{children}</main>
+      <footer className="site-foot">
+        <p className="foot-brand">
+          <Mark />
+          <span className="wordmark">
+            Vital <span className="voice">Voice</span>
+          </span>
+        </p>
+        <p>Live translation for the room</p>
+      </footer>
     </div>
   );
 }

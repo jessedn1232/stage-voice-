@@ -15,7 +15,7 @@ export function VoiceControls({
     <div className="voice-controls">
       <button
         type="button"
-        className={enabled ? "btn amber" : "btn ghost"}
+        className={enabled ? "btn green" : "btn ghost"}
         data-testid="voice-toggle"
         aria-pressed={enabled}
         onClick={() => {
@@ -23,7 +23,7 @@ export function VoiceControls({
           onEnabled(!enabled);
         }}
       >
-        {enabled ? "AI Voice ON" : "Captions only"}
+        {enabled ? "AI Voice ON" : "Captions Only"}
       </button>
       <label className="speed">
         <span>Speed</span>
