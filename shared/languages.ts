@@ -1,10 +1,10 @@
 export const LANGS = [
-  { code: "en", label: "English", tag: "en-US", flag: "🇺🇸", short: "EN" },
-  { code: "hu", label: "Hungarian", tag: "hu-HU", flag: "🇭🇺", short: "HU" },
-  { code: "fr", label: "French", tag: "fr-FR", flag: "🇫🇷", short: "FR" },
-  { code: "es", label: "Spanish", tag: "es-ES", flag: "🇪🇸", short: "ES" },
-  { code: "de", label: "German", tag: "de-DE", flag: "🇩🇪", short: "DE" },
-  { code: "ro", label: "Romanian", tag: "ro-RO", flag: "🇷🇴", short: "RO" },
+  { code: "en", label: "English", native: "English", tag: "en-US", flag: "🇺🇸", short: "EN" },
+  { code: "hu", label: "Hungarian", native: "Magyar", tag: "hu-HU", flag: "🇭🇺", short: "HU" },
+  { code: "fr", label: "French", native: "Français", tag: "fr-FR", flag: "🇫🇷", short: "FR" },
+  { code: "es", label: "Spanish", native: "Español", tag: "es-ES", flag: "🇪🇸", short: "ES" },
+  { code: "de", label: "German", native: "Deutsch", tag: "de-DE", flag: "🇩🇪", short: "DE" },
+  { code: "ro", label: "Romanian", native: "Română", tag: "ro-RO", flag: "🇷🇴", short: "RO" },
 ] as const;
 
 export type LangCode = (typeof LANGS)[number]["code"];
@@ -15,6 +15,11 @@ export function isLangCode(value: unknown): value is LangCode {
 
 export function langLabel(code: LangCode): string {
   return LANGS.find((lang) => lang.code === code)?.label ?? code;
+}
+
+/** Name written in that language, used by the listener's own picker. */
+export function langNative(code: LangCode): string {
+  return LANGS.find((lang) => lang.code === code)?.native ?? code;
 }
 
 export function speechTag(code: LangCode): string {

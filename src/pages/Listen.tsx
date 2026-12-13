@@ -8,8 +8,10 @@ import type { WireSegment } from "@shared/wire";
 import { api } from "../api";
 import { HearLanguage } from "../components/HearLanguage";
 import { VoiceControls } from "../components/VoiceControls";
+import { VolumeControl } from "../components/VolumeControl";
 import { useRoom } from "../hooks/useRoom";
 import { useSpeaker } from "../hooks/useSpeaker";
+import { volumeSliderAvailable } from "../lib/playbackLevel";
 import { unlockAudioSync, type SpokenLine } from "../lib/speaker";
 
 const HEAR_KEY = "stagevoice.hear";
@@ -30,6 +32,16 @@ function storedHear(): LangCode | null {
   }
 }
 
+function readVolumeSlider(): boolean {
+  if (typeof navigator === "undefined") return true;
+  const hasAudioContext = typeof window !== "undefined" && Boolean(window.AudioContext || window.webkitAudioContext);
+  return volumeSliderAvailable({
+    userAgent: navigator.userAgent,
+    maxTouchPoints: navigator.maxTouchPoints ?? 0,
+    hasAudioContext,
+  });
+}
+
 function toLine(segment: WireSegment): SpokenLine {
   return {
     id: segment.id,
@@ -46,6 +58,7 @@ export function ListenPage() {
   const [entry, setEntry] = useState("");
   const [missing, setMissing] = useState(false);
   const [chosen, setChosen] = useState<LangCode | null>(storedHear);
+  const [showVolume] = useState(readVolumeSlider);
   const [renderedAt, setRenderedAt] = useState(0);
   const [hearError, setHearError] = useState("");
   const { room, connected, status } = useRoom(missing ? null : code, "listener");
@@ -231,7 +244,17 @@ export function ListenPage() {
         </p>
       </div>
 
-      {room ? <HearLanguage value={hearLang} roomDefault={room.targetLang} onChange={choose} /> : null}
+      {room ? (
+        <HearLanguage value={hearLang} roomDefault={room.targetLang} sourceLang={room.sourceLang} onChange={choose} />
+      ) : null}
+
+      <VolumeControl
+        volume={speaker.volume}
+        muted={speaker.muted}
+        showSlider={showVolume}
+        onVolume={speaker.setVolume}
+        onMuted={speaker.setMuted}
+      />
 
       <article className="now-card" aria-live="polite">
         {room?.paused ? <p className="banner">The presenter paused.</p> : null}

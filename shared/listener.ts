@@ -1,4 +1,4 @@
-import type { LangCode } from "./languages";
+import { langNative, type LangCode } from "./languages";
 
 export interface ListenerSegment {
   sourceText: string;
@@ -26,4 +26,10 @@ export function planListenerLine(segment: ListenerSegment, hear: LangCode): List
     sourceLang: segment.sourceLang,
     targetLang: hear,
   };
+}
+
+/** What the listening page tells someone about the voice in their headphones. */
+export function listenerStatusNote(sourceLang: LangCode, hear: LangCode): string {
+  if (sourceLang === hear) return "Speaker is already using this language.";
+  return `You hear only the translated voice in ${langNative(hear)}. Never the original.`;
 }

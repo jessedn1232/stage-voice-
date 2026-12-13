@@ -1,4 +1,5 @@
 import { speechTag, type LangCode } from "@shared/languages";
+import { clampVolume, gainFromControls, parseStoredMuted, parseStoredVolume, MUTE_KEY, VOLUME_KEY } from "./playbackLevel";
 
 export interface SpokenLine {
   id: string;
@@ -14,8 +15,91 @@ const SILENT_WAV = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAE
 let sharedContext: AudioContext | null = null;
 let sharedElement: HTMLAudioElement | null = null;
 let activeSource: AudioBufferSourceNode | null = null;
+let gainNode: GainNode | null = null;
 let playGeneration = 0;
 let primeId = 0;
+let levelVolume = 100;
+let levelMuted = false;
+
+function restorePlaybackLevel(): void {
+  try {
+    const storage = globalThis.localStorage;
+    if (!storage) return;
+    levelVolume = parseStoredVolume(storage.getItem(VOLUME_KEY));
+    levelMuted = parseStoredMuted(storage.getItem(MUTE_KEY));
+  } catch {
+    /* private mode */
+  }
+}
+
+restorePlaybackLevel();
+
+export function playbackGain(): number {
+  return gainFromControls(levelVolume, levelMuted);
+}
+
+export function readPlaybackLevel(): { volume: number; muted: boolean; gain: number } {
+  return { volume: levelVolume, muted: levelMuted, gain: playbackGain() };
+}
+
+function applyElementLevel(audio: HTMLAudioElement): void {
+  const gain = playbackGain();
+  try {
+    audio.volume = gain;
+  } catch {
+    /* iOS Safari ignores HTMLMediaElement.volume */
+  }
+  audio.muted = levelMuted || gain === 0;
+}
+
+/**
+ * Decoded clips play through this GainNode so the slider works on iOS, where
+ * element.volume is ignored. The unlock tap in unlockAudioSync stays wired
+ * straight to the destination: a silent GainNode would not count as an unlock.
+ */
+function outputNode(context: AudioContext): AudioNode {
+  if (gainNode && gainNode.context !== context) {
+    try {
+      gainNode.disconnect();
+    } catch {
+      /* already disconnected */
+    }
+    gainNode = null;
+  }
+  if (!gainNode) {
+    try {
+      const node = context.createGain();
+      node.gain.value = playbackGain();
+      node.connect(context.destination);
+      gainNode = node;
+    } catch {
+      return context.destination;
+    }
+  }
+  return gainNode;
+}
+
+export function applyPlaybackLevel(volume: number, muted: boolean): void {
+  levelVolume = clampVolume(volume);
+  levelMuted = muted;
+  const gain = playbackGain();
+  if (gainNode) {
+    try {
+      gainNode.gain.value = gain;
+    } catch {
+      /* context is closed */
+    }
+  }
+  const audio = sharedElement;
+  if (audio && audio.dataset.prime === "") applyElementLevel(audio);
+  if (gain === 0 && typeof window !== "undefined") {
+    try {
+      window.speechSynthesis?.cancel();
+    } catch {
+      /* synthesis is optional */
+    }
+  }
+}
 
 function audioCtor(): typeof AudioContext | null {
   if (typeof window === "undefined") return null;
@@ -46,6 +130,8 @@ export function unlockAudioSync(): void {
       const buffer = sharedContext.createBuffer(1, 1, 22050);
       const source = sharedContext.createBufferSource();
       source.buffer = buffer;
+      // Direct to the destination. Routing this through the volume GainNode
+      // would be silent when the listener is muted, and iOS would not unlock.
       source.connect(sharedContext.destination);
       source.start(0);
     } catch {
@@ -97,7 +183,7 @@ async function playDecoded(bytes: ArrayBuffer, rate: number, generation: number)
     const source = context.createBufferSource();
     source.buffer = decoded;
     source.playbackRate.value = rate;
-    source.connect(context.destination);
+    source.connect(outputNode(context));
     activeSource = source;
     const budget = window.setTimeout(() => {
       try {
@@ -128,6 +214,7 @@ function playElement(url: string, rate: number, generation: number): Promise<voi
   audio.dataset.prime = "";
   audio.src = url;
   audio.playbackRate = rate;
+  applyElementLevel(audio);
   audio.load();
   return new Promise((resolve, reject) => {
     const budget = window.setTimeout(() => {
@@ -174,6 +261,9 @@ async function playClip(url: string, rate: number, generation: number): Promise<
 }
 
 export function speakText(text: string, lang: LangCode, rate: number): Promise<void> {
+  const gain = playbackGain();
+  // utterance.volume is ignored on iOS, so a muted line must not be spoken.
+  if (gain === 0) return Promise.resolve();
   return new Promise((resolve, reject) => {
     const synth = window.speechSynthesis;
     if (!synth) {
@@ -184,6 +274,7 @@ export function speakText(text: string, lang: LangCode, rate: number): Promise<v
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = speechTag(lang);
     utterance.rate = rate;
+    utterance.volume = gain;
     const voices = synth.getVoices();
     const prefix = speechTag(lang).slice(0, 2).toLowerCase();
     const voice =
@@ -196,8 +287,12 @@ export function speakText(text: string, lang: LangCode, rate: number): Promise<v
       window.clearTimeout(budget);
       resolve();
     };
-    utterance.onerror = () => {
+    utterance.onerror = (event) => {
       window.clearTimeout(budget);
+      if (event.error === "canceled" || event.error === "interrupted") {
+        resolve();
+        return;
+      }
       reject(new Error("speech synthesis failed"));
     };
     synth.speak(utterance);

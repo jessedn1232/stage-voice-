@@ -1,11 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { LANGS, coercePair, flipPair, languageOptionLabel, speechTag } from "../shared/languages";
+import { LANGS, coercePair, flipPair, langNative, languageOptionLabel, speechTag } from "../shared/languages";
 
 describe("supported languages", () => {
   it("offers English, Hungarian, French, Spanish, German, and Romanian", () => {
     expect(LANGS.map((lang) => lang.code)).toEqual(["en", "hu", "fr", "es", "de", "ro"]);
     expect(LANGS.map((lang) => lang.label)).toEqual(["English", "Hungarian", "French", "Spanish", "German", "Romanian"]);
     expect(LANGS.map((lang) => lang.short)).toEqual(["EN", "HU", "FR", "ES", "DE", "RO"]);
+    expect(LANGS.map((lang) => langNative(lang.code))).toEqual([
+      "English",
+      "Magyar",
+      "Français",
+      "Español",
+      "Deutsch",
+      "Română",
+    ]);
   });
 
   it("uses BCP-47 locales for speech recognition and browser voices", () => {
