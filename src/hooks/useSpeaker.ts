@@ -1,5 +1,6 @@
-import { useCallback, useRef, useState } from "react";
-import { AUDIO_BLOCKED, clampRate, createSpeaker, unlockAudioSync, type SpokenLine } from "../lib/speaker";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { MUTE_KEY, VOLUME_KEY, clampVolume, parseStoredMuted, parseStoredVolume } from "../lib/playbackLevel";
+import { AUDIO_BLOCKED, applyPlaybackLevel, clampRate, createSpeaker, unlockAudioSync, type SpokenLine } from "../lib/speaker";
 
 function readRate(): number {
   try {
@@ -17,14 +18,40 @@ function readEnabled(): boolean {
   }
 }
 
+function readVolume(): number {
+  try {
+    return parseStoredVolume(localStorage.getItem(VOLUME_KEY));
+  } catch {
+    return 100;
+  }
+}
+
+function readMuted(): boolean {
+  try {
+    return parseStoredMuted(localStorage.getItem(MUTE_KEY));
+  } catch {
+    return false;
+  }
+}
+
 export function useSpeaker() {
   const [rate, setRateState] = useState(readRate);
   const [enabled, setEnabledState] = useState(readEnabled);
+  const [volume, setVolumeState] = useState(readVolume);
+  const [muted, setMutedState] = useState(readMuted);
   const [unlocked, setUnlocked] = useState(false);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [playbackError, setPlaybackError] = useState("");
   const rateRef = useRef(rate);
+  const volumeRef = useRef(volume);
+  const mutedRef = useRef(muted);
   rateRef.current = rate;
+  volumeRef.current = volume;
+  mutedRef.current = muted;
+
+  useEffect(() => {
+    applyPlaybackLevel(volume, muted);
+  }, [volume, muted]);
   const speakerRef = useRef<ReturnType<typeof createSpeaker> | null>(null);
   if (!speakerRef.current) {
     speakerRef.current = createSpeaker({
@@ -43,6 +70,29 @@ export function useSpeaker() {
       localStorage.setItem("stagevoice.rate", String(next));
     } catch {
       /* ignore */
+    }
+  }
+
+  function setVolume(value: number) {
+    const next = clampVolume(value);
+    volumeRef.current = next;
+    setVolumeState(next);
+    applyPlaybackLevel(next, mutedRef.current);
+    try {
+      localStorage.setItem(VOLUME_KEY, String(next));
+    } catch {
+      /* private mode */
+    }
+  }
+
+  function setMuted(value: boolean) {
+    mutedRef.current = value;
+    setMutedState(value);
+    applyPlaybackLevel(volumeRef.current, value);
+    try {
+      localStorage.setItem(MUTE_KEY, value ? "1" : "0");
+    } catch {
+      /* private mode */
     }
   }
 
@@ -90,6 +140,10 @@ export function useSpeaker() {
   return {
     rate,
     setRate,
+    volume,
+    setVolume,
+    muted,
+    setMuted,
     enabled,
     setEnabled,
     unlocked,
