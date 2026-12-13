@@ -56,7 +56,7 @@ describe("translation", () => {
       expect(result.text).toContain("Diamond");
       expect(result.text).toContain("Vital Health");
       expect(result.text).toContain("segít");
-      expect(result.text).not.toContain("XHTERM");
+      expect(result.text).not.toContain("ZGLOSSARY");
       expect(result.text.startsWith('"')).toBe(false);
     }
   });
@@ -70,7 +70,7 @@ describe("translation", () => {
       mode: "free",
       freeTranslate: async (text) => ({
         text: text
-          .replace(/XHTERM\d{2}X/g, (token) => `${token}-et`)
+          .replace(/ZGLOSSARY\d+Z/g, (token) => `${token}-et`)
           .replace("Please welcome", "Kérjük, üdvözölje")
           .replace("and try", "és próbálja ki")
           .replace("tonight.", "ma este."),
@@ -82,7 +82,7 @@ describe("translation", () => {
       expect(result.engine).toBe("google");
       expect(result.text).toContain("Vital Health");
       expect(result.text).toContain("Vital Sense");
-      expect(result.text).not.toContain("XHTERM");
+      expect(result.text).not.toContain("ZGLOSSARY");
       expect(result.text).not.toContain("OPENAI_API_KEY");
     }
   });

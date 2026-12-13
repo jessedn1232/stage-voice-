@@ -6,7 +6,7 @@ import type { WireSegment } from "@shared/wire";
 import { VoiceControls } from "../components/VoiceControls";
 import { useRoom } from "../hooks/useRoom";
 import { useSpeaker } from "../hooks/useSpeaker";
-import type { SpokenLine } from "../lib/speaker";
+import { unlockAudioSync, type SpokenLine } from "../lib/speaker";
 
 function toLine(segment: WireSegment): SpokenLine {
   return {
@@ -98,6 +98,7 @@ export function ListenPage() {
   const earlier = segments.slice(0, -1).reverse();
 
   function arm(captionsOnly: boolean) {
+    unlockAudioSync();
     const keep = captionsOnly ? [] : segments.slice(-1);
     const keepIds = new Set(keep.map((segment) => segment.id));
     for (const segment of segments) {
@@ -161,7 +162,14 @@ export function ListenPage() {
                   <p>{segment.translatedText}</p>
                   <small>{segment.sourceText}</small>
                 </div>
-                <button type="button" data-testid="replay" onClick={() => speaker.replay(toLine(segment))}>
+                <button
+                  type="button"
+                  data-testid="replay"
+                  onClick={() => {
+                    unlockAudioSync();
+                    speaker.replay(toLine(segment));
+                  }}
+                >
                   Replay
                 </button>
               </li>
@@ -171,9 +179,23 @@ export function ListenPage() {
       ) : null}
 
       {current && speaker.unlocked ? (
-        <button type="button" className="btn ghost replay-current" data-testid="replay" onClick={() => speaker.replay(toLine(current))}>
+        <button
+          type="button"
+          className="btn ghost replay-current"
+          data-testid="replay"
+          onClick={() => {
+            unlockAudioSync();
+            speaker.replay(toLine(current));
+          }}
+        >
           {speaker.speakingId === current.id ? "Playing" : "Replay this line"}
         </button>
+      ) : null}
+
+      {speaker.playbackError ? (
+        <p className="hint" data-testid="audio-note">
+          {speaker.playbackError}
+        </p>
       ) : null}
     </div>
   );

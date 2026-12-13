@@ -1,3 +1,5 @@
+import { unlockAudioSync } from "../lib/speaker";
+
 export function VoiceControls({
   enabled,
   rate,
@@ -16,7 +18,10 @@ export function VoiceControls({
         className={enabled ? "btn amber" : "btn ghost"}
         data-testid="voice-toggle"
         aria-pressed={enabled}
-        onClick={() => onEnabled(!enabled)}
+        onClick={() => {
+          unlockAudioSync();
+          onEnabled(!enabled);
+        }}
       >
         {enabled ? "AI Voice ON" : "Captions only"}
       </button>

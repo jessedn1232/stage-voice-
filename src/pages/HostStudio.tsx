@@ -13,6 +13,7 @@ import { useHealth } from "../hooks/useHealth";
 import { useRoom } from "../hooks/useRoom";
 import { loadGlossary, saveGlossary } from "../lib/glossaryStore";
 import { joinUrl, qrDataUrl } from "../lib/qr";
+import { unlockAudioSync } from "../lib/speaker";
 
 interface CreatedRoom {
   code: string;
@@ -326,6 +327,7 @@ export function HostStudio() {
               aria-pressed={micOn}
               disabled={paused}
               onClick={() => {
+                unlockAudioSync();
                 setError("");
                 if (micOn) {
                   setMicOn(false);
@@ -373,7 +375,10 @@ export function HostStudio() {
               className="btn amber"
               data-testid="send-demo"
               disabled={paused || busy}
-              onClick={() => void sendManual(demoPhrase(sourceLang))}
+              onClick={() => {
+                unlockAudioSync();
+                void sendManual(demoPhrase(sourceLang));
+              }}
             >
               {busy ? "Sending…" : "Send Demo Phrase"}
             </button>

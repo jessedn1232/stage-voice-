@@ -10,6 +10,7 @@ import { isLangCode, type LangCode } from "../shared/languages";
 import { createRoomStore, normalizeRoomCode, type RoomStore } from "../shared/rooms";
 import { translateText, type FreeTranslator } from "../shared/translate";
 import type { ServerMessage, WireSegment } from "../shared/wire";
+import { parseByteRange } from "./audioRange";
 import { elevenSpeak } from "./elevenlabs";
 import { translateFreeChain } from "./freeTranslate";
 import { synthesizeFree } from "./freeVoice";
@@ -43,7 +44,10 @@ interface Client {
 interface AudioFile {
   bytes: Buffer;
   type: string;
+  savedAt: number;
 }
+
+const AUDIO_TTL_MS = 30 * 60 * 1000;
 
 function param(value: string | string[] | undefined): string {
   if (Array.isArray(value)) return value[0] ?? "";
@@ -84,13 +88,24 @@ export function createApp(deps: AppDeps = {}) {
 
   function saveAudio(bytes: Buffer, type: string): string {
     const id = randomUUID();
-    audio.set(id, { bytes, type });
+    audio.set(id, { bytes, type, savedAt: Date.now() });
     audioOrder.push(id);
     while (audioOrder.length > 300) {
       const oldest = audioOrder.shift();
       if (oldest) audio.delete(oldest);
     }
     return `/api/audio/${id}`;
+  }
+
+  function readAudio(id: string): AudioFile | null {
+    const item = audio.get(id);
+    if (!item) return null;
+    if (Date.now() - item.savedAt > AUDIO_TTL_MS) {
+      audio.delete(id);
+      return null;
+    }
+    item.savedAt = Date.now();
+    return item;
   }
 
   function broadcast(code: string, message: ServerMessage) {
@@ -365,14 +380,32 @@ export function createApp(deps: AppDeps = {}) {
   });
 
   app.get("/api/audio/:id", (req, res) => {
-    const item = audio.get(param(req.params.id));
+    const item = readAudio(param(req.params.id));
     if (!item) {
       res.status(404).end();
       return;
     }
-    res.setHeader("Content-Type", item.type);
-    res.setHeader("Cache-Control", "private, max-age=3600");
-    res.send(item.bytes);
+    const size = item.bytes.length;
+    const range = parseByteRange(req.headers.range, size);
+    res.setHeader("Content-Type", item.type || "audio/mpeg");
+    res.setHeader("Accept-Ranges", "bytes");
+    res.setHeader("Cache-Control", "private, max-age=1800");
+    if (range === "invalid") {
+      res.status(416);
+      res.setHeader("Content-Range", `bytes */${size}`);
+      res.end();
+      return;
+    }
+    if (!range) {
+      res.setHeader("Content-Length", String(size));
+      res.status(200).end(item.bytes);
+      return;
+    }
+    const slice = item.bytes.subarray(range.start, range.end + 1);
+    res.status(206);
+    res.setHeader("Content-Range", `bytes ${range.start}-${range.end}/${size}`);
+    res.setHeader("Content-Length", String(slice.length));
+    res.end(slice);
   });
 
   async function readUtterance(req: Request, lang: LangCode): Promise<string> {

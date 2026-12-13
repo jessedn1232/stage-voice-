@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from "react";
-import { clampRate, createSpeaker, type SpokenLine } from "../lib/speaker";
+import { AUDIO_BLOCKED, clampRate, createSpeaker, unlockAudioSync, type SpokenLine } from "../lib/speaker";
 
 function readRate(): number {
   try {
@@ -22,6 +22,7 @@ export function useSpeaker() {
   const [enabled, setEnabledState] = useState(readEnabled);
   const [unlocked, setUnlocked] = useState(false);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
+  const [playbackError, setPlaybackError] = useState("");
   const rateRef = useRef(rate);
   rateRef.current = rate;
   const speakerRef = useRef<ReturnType<typeof createSpeaker> | null>(null);
@@ -29,6 +30,8 @@ export function useSpeaker() {
     speakerRef.current = createSpeaker({
       getRate: () => rateRef.current,
       onSpeaking: setSpeakingId,
+      onBlocked: () => setPlaybackError(AUDIO_BLOCKED),
+      onPlayed: () => setPlaybackError(""),
     });
   }
   const speaker = speakerRef.current;
@@ -44,6 +47,8 @@ export function useSpeaker() {
   }
 
   function setEnabled(value: boolean) {
+    if (value) unlock();
+    else speaker.cancel();
     setEnabledState(value);
     try {
       localStorage.setItem("stagevoice.voice", value ? "1" : "0");
@@ -52,21 +57,48 @@ export function useSpeaker() {
     }
   }
 
-  async function unlock() {
-    await speaker.unlock();
+  function unlock() {
+    unlockAudioSync();
+    speaker.unlock();
     setUnlocked(true);
   }
 
-  const enqueue = useCallback((line: SpokenLine) => {
-    speaker.enqueue(line);
-  }, [speaker]);
+  const enqueue = useCallback(
+    (line: SpokenLine) => {
+      speaker.enqueue(line);
+    },
+    [speaker],
+  );
 
-  const replay = useCallback((line: SpokenLine) => {
-    void speaker.unlock().then(() => {
+  const replay = useCallback(
+    (line: SpokenLine) => {
+      unlockAudioSync();
       setUnlocked(true);
       speaker.replay(line);
-    });
-  }, [speaker]);
+    },
+    [speaker],
+  );
 
-  return { rate, setRate, enabled, setEnabled, unlocked, unlock, speakingId, enqueue, replay };
+  const play = useCallback(
+    (line: SpokenLine) => {
+      setUnlocked(true);
+      return speaker.play(line);
+    },
+    [speaker],
+  );
+
+  return {
+    rate,
+    setRate,
+    enabled,
+    setEnabled,
+    unlocked,
+    unlock,
+    speakingId,
+    playbackError,
+    enqueue,
+    replay,
+    play,
+    cancel: speaker.cancel,
+  };
 }

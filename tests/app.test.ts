@@ -187,7 +187,7 @@ describe("neural path with injected providers", () => {
     expect(body.segment.translatedText).toContain("Diamond");
     expect(body.segment.translatedText).toContain("Vital Health");
     expect(body.segment.translatedText).toContain("segít");
-    expect(body.segment.translatedText).not.toContain("XHTERM");
+    expect(body.segment.translatedText).not.toContain("ZGLOSSARY");
     expect(body.segment.audioUrl).toMatch(/^\/api\/audio\//);
     const audio = await fetch(`${app.base}${body.segment.audioUrl}`);
     expect(audio.headers.get("content-type")).toContain("audio/mpeg");
@@ -218,7 +218,7 @@ describe("free live translation and voice", () => {
   const ctx = listen({
     freeProviders: true,
     translateFree: async (text) => ({
-      text: text.replace(/XHTERM\d{2}X/g, (token) => `${token}-et`).replace("helps", "segít"),
+      text: text.replace(/ZGLOSSARY\d+Z/g, (token) => `${token}-et`).replace("helps", "segít"),
       engine: "google",
     }),
     freeSpeak: async () => ({ engine: "edge", audio: Buffer.from("free-mp3") }),
@@ -257,7 +257,7 @@ describe("free live translation and voice", () => {
     expect(body.segment.translatedText).toContain("Vital Health");
     expect(body.segment.translatedText).toContain("Vital Sense");
     expect(body.segment.translatedText).toContain("segít");
-    expect(body.segment.translatedText).not.toContain("XHTERM");
+    expect(body.segment.translatedText).not.toContain("ZGLOSSARY");
     expect(body.segment.audioUrl).toMatch(/^\/api\/audio\//);
     const audio = await fetch(`${app.base}${body.segment.audioUrl}`);
     expect(audio.headers.get("content-type")).toContain("audio/mpeg");

@@ -117,4 +117,25 @@ describe("microphone capture", () => {
     quietSession.stop();
     blockedSession.stop();
   });
+
+  it("does not restart recognition while translated audio is playing", () => {
+    const rec = new FakeRecognition();
+    const session = openSpeechSession(rec, {
+      langTag: "en-US",
+      schedule: () => 1,
+      clear: () => undefined,
+      onInterim: () => undefined,
+      onPhrase: () => undefined,
+      onError: () => undefined,
+      onHearing: () => undefined,
+    });
+    session.start();
+    expect(rec.starts).toBe(1);
+    session.hold();
+    rec.onend?.();
+    expect(rec.starts).toBe(1);
+    expect(session.release()).toBe(true);
+    expect(rec.starts).toBe(2);
+    session.stop();
+  });
 });

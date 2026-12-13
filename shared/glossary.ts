@@ -26,7 +26,7 @@ export function normalizeGlossary(input?: readonly string[]): string[] {
   for (const raw of source) {
     const term = raw.trim().replace(/\s+/g, " ");
     if (term.length < 2 || term.length > MAX_TERM_LENGTH) continue;
-    if (/XHTERM\d{2}X/i.test(term)) continue;
+    if (/ZGLOSSARY\d+Z/i.test(term) || /XHTERM\d+X/i.test(term)) continue;
     const key = term.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
@@ -49,7 +49,7 @@ export function protectTerms(input: string, glossary: readonly string[]): Protec
   let text = input;
   const tokens: GlossaryToken[] = [];
   terms.forEach((term, index) => {
-    const token = `XHTERM${String(index).padStart(2, "0")}X`;
+    const token = `ZGLOSSARY${index}Z`;
     const pattern = new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(term)}(?![\\p{L}\\p{N}])`, "giu");
     if (!pattern.test(text)) return;
     pattern.lastIndex = 0;
@@ -59,12 +59,21 @@ export function protectTerms(input: string, glossary: readonly string[]): Protec
   return { text, tokens };
 }
 
+function startsWithVowel(term: string): boolean {
+  return /^[aáeéiíoóöőuúüű]/i.test(term.trim());
+}
+
 export function restoreTerms(text: string, tokens: readonly GlossaryToken[]): string {
   let restored = text;
   for (const { token, term } of tokens) {
-    // Translators sometimes glue a suffix onto the placeholder ("XHTERM00X-et").
+    // Translators sometimes glue a suffix onto the placeholder ("ZGLOSSARY0Z-et").
     const pattern = new RegExp(`${escapeRegExp(token)}(?:-[\\p{L}]{1,16})?`, "giu");
     restored = restored.replace(pattern, term);
+    if (startsWithVowel(term)) continue;
+    // Hungarian uses "az" only before a vowel. A consonant placeholder makes
+    // Google pick "az", which is wrong once the brand is restored.
+    const article = new RegExp(`\\baz(\\s+)${escapeRegExp(term)}(?![\\p{L}\\p{N}])`, "giu");
+    restored = restored.replace(article, (match) => match.replace(/^az/i, (found) => (found === "Az" || found === "AZ" ? "A" : "a")));
   }
   return restored;
 }

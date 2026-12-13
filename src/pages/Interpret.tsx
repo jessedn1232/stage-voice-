@@ -9,6 +9,7 @@ import { LanguagePair } from "../components/LanguagePair";
 import { VoiceControls } from "../components/VoiceControls";
 import { useSpeaker } from "../hooks/useSpeaker";
 import { loadGlossary, saveGlossary } from "../lib/glossaryStore";
+import { unlockAudioSync } from "../lib/speaker";
 
 interface Turn {
   id: string;
@@ -29,7 +30,9 @@ export function InterpretPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [showGlossary, setShowGlossary] = useState(false);
-  const sessionRef = useRef<{ stop: () => void } | null>(null);
+  const [voicing, setVoicing] = useState(false);
+  const sessionRef = useRef<{ stop: () => void; hold: () => void; release: () => boolean } | null>(null);
+  const wantsListen = useRef(false);
 
   const latest = turns[0];
 
@@ -52,15 +55,7 @@ export function InterpretPage() {
         lang: data.segment.targetLang,
       };
       setTurns((current) => [turn, ...current].slice(0, 12));
-      if (speaker.enabled) {
-        await speaker.unlock();
-        speaker.enqueue({
-          id: turn.id,
-          text: turn.translation,
-          lang: turn.lang,
-          audioUrl: turn.audioUrl,
-        });
-      }
+      if (speaker.enabled) await speakTurn(turn);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not translate that line.");
     } finally {
@@ -68,15 +63,39 @@ export function InterpretPage() {
     }
   }
 
-  function stopListening() {
+  function endSession() {
     sessionRef.current?.stop();
     sessionRef.current = null;
     setListening(false);
     setInterim("");
   }
 
+  function stopListening() {
+    wantsListen.current = false;
+    endSession();
+  }
+
+  async function speakTurn(turn: Turn) {
+    const resume = wantsListen.current;
+    if (resume) sessionRef.current?.hold();
+    setVoicing(true);
+    if (resume) await new Promise((resolve) => window.setTimeout(resolve, 150));
+    if (resume && !wantsListen.current) {
+      setVoicing(false);
+      return;
+    }
+    await speaker.play({
+      id: turn.id,
+      text: turn.translation,
+      lang: turn.lang,
+      audioUrl: turn.audioUrl,
+    });
+    setVoicing(false);
+    if (resume && wantsListen.current) sessionRef.current?.release();
+  }
+
   function startListening(spoken: LangCode, heard: LangCode): boolean {
-    stopListening();
+    endSession();
     const host = window as unknown as {
       SpeechRecognition?: new () => SpeechRecognitionLike;
       webkitSpeechRecognition?: new () => SpeechRecognitionLike;
@@ -109,13 +128,16 @@ export function InterpretPage() {
   }
 
   function onMic() {
+    unlockAudioSync();
     setError("");
-    if (listening) {
+    if (listening || voicing) {
+      speaker.cancel();
       stopListening();
+      setVoicing(false);
       return;
     }
-    if (!startListening(source, target)) return;
-    void speaker.unlock();
+    wantsListen.current = true;
+    if (!startListening(source, target)) wantsListen.current = false;
   }
 
   function onFlip() {
@@ -123,10 +145,7 @@ export function InterpretPage() {
     const nextTarget = source;
     setSource(nextSource);
     setTarget(nextTarget);
-    if (listening) {
-      stopListening();
-      startListening(nextSource, nextTarget);
-    }
+    if (listening) startListening(nextSource, nextTarget);
   }
 
   return (
@@ -139,10 +158,7 @@ export function InterpretPage() {
           onChange={(spoken, heard) => {
             setSource(spoken);
             setTarget(heard);
-            if (listening) {
-              stopListening();
-              startListening(spoken, heard);
-            }
+            if (listening) startListening(spoken, heard);
           }}
         />
         <button type="button" className="btn ghost flip-label" onClick={onFlip}>
@@ -151,7 +167,7 @@ export function InterpretPage() {
       </div>
 
       <article className="now-card interpret-card" aria-live="polite">
-        <p className="now-kicker">{busy ? "Translating" : listening ? "Listening" : "Face to face"}</p>
+        <p className="now-kicker">{voicing ? "Speaking…" : busy ? "Translating" : listening ? "Listening" : "Face to face"}</p>
         <h1 data-testid="interpret-translation">{latest?.translation ?? (interim || "Tap the mic and speak.")}</h1>
         <p className="now-source" data-testid="interpret-source">
           {interim || latest?.source || `${langLabel(source)} → ${langLabel(target)}`}
@@ -160,7 +176,7 @@ export function InterpretPage() {
 
       <button
         type="button"
-        className={listening ? "mic live" : "mic"}
+        className={listening || voicing ? "mic live" : "mic"}
         data-testid="mic-button"
         aria-pressed={listening}
         onClick={onMic}
@@ -172,14 +188,17 @@ export function InterpretPage() {
           />
           <path d="M6 11a6 6 0 0 0 12 0M12 17v4M8 21h8" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
         </svg>
-        <span>{listening ? "Listening" : "Tap to listen"}</span>
+        <span>{voicing ? "Speaking…" : listening ? "Listening" : "Tap to listen"}</span>
       </button>
 
       <button
         type="button"
         className="textish"
         data-testid="sample-phrase"
-        onClick={() => void translateLine(demoPhrase(source), source, target)}
+        onClick={() => {
+          unlockAudioSync();
+          void translateLine(demoPhrase(source), source, target);
+        }}
       >
         Try sample phrase
       </button>
@@ -187,6 +206,11 @@ export function InterpretPage() {
       <VoiceControls enabled={speaker.enabled} rate={speaker.rate} onEnabled={speaker.setEnabled} onRate={speaker.setRate} />
 
       {error ? <p className="banner">{error}</p> : null}
+      {speaker.playbackError ? (
+        <p className="hint" data-testid="audio-note">
+          {speaker.playbackError}
+        </p>
+      ) : null}
 
       {turns.length > 1 ? (
         <ol className="history compact">
@@ -198,9 +222,10 @@ export function InterpretPage() {
               </div>
               <button
                 type="button"
-                onClick={() =>
-                  speaker.replay({ id: turn.id, text: turn.translation, lang: turn.lang, audioUrl: turn.audioUrl })
-                }
+                onClick={() => {
+                  unlockAudioSync();
+                  void speakTurn(turn);
+                }}
               >
                 Replay
               </button>

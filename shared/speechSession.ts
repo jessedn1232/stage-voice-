@@ -97,7 +97,7 @@ function readResults(event: SpeechResultEvent): { finals: string; interim: strin
 export function openSpeechSession(
   rec: SpeechRecognitionLike,
   handlers: SpeechSessionHandlers,
-): { start: () => boolean; stop: () => void } {
+): { start: () => boolean; stop: () => void; hold: () => void; release: () => boolean } {
   const now = handlers.now ?? (() => Date.now());
   const schedule = handlers.schedule ?? ((fn, ms) => setInterval(fn, ms));
   const later = handlers.later ?? ((fn, ms) => setTimeout(fn, ms));
@@ -115,6 +115,7 @@ export function openSpeechSession(
   let seenInterim = "";
   let changedAt = now();
   let stopped = false;
+  let held = false;
   let restarting = false;
   const timers: unknown[] = [];
 
@@ -159,13 +160,13 @@ export function openSpeechSession(
   };
 
   const restart = () => {
-    if (stopped) return;
+    if (stopped || held) return;
     restarting = true;
     try {
       rec.start();
     } catch {
       const retry = later(() => {
-        if (stopped) return;
+        if (stopped || held) return;
         try {
           rec.start();
         } catch {
@@ -179,12 +180,12 @@ export function openSpeechSession(
   };
 
   rec.onend = () => {
-    apply(true);
+    if (!held) apply(true);
     restart();
   };
 
   const tick = schedule(() => {
-    if (!stopped) apply(false);
+    if (!stopped && !held) apply(false);
   }, 250);
   timers.push(tick);
 
@@ -196,6 +197,31 @@ export function openSpeechSession(
       } catch {
         if (!restarting) handlers.onError("Could not start speech recognition. Tap the microphone again.");
         return false;
+      }
+    },
+    hold() {
+      held = true;
+      last = { finals: "", interim: "" };
+      seenInterim = "";
+      try {
+        rec.stop();
+      } catch {
+        try {
+          rec.abort();
+        } catch {
+          /* already stopped */
+        }
+      }
+    },
+    release() {
+      if (stopped) return false;
+      held = false;
+      try {
+        rec.start();
+        return true;
+      } catch {
+        restart();
+        return true;
       }
     },
     stop() {
