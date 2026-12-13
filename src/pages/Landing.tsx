@@ -1,0 +1,113 @@
+import { useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { normalizeRoomCode } from "@shared/rooms";
+import { api } from "../api";
+import { loadGlossary } from "../lib/glossaryStore";
+
+interface CreatedRoom {
+  code: string;
+}
+
+export function Landing() {
+  const navigate = useNavigate();
+  const [busy, setBusy] = useState(false);
+  const [code, setCode] = useState("");
+  const [error, setError] = useState("");
+
+  async function startSession() {
+    setBusy(true);
+    setError("");
+    try {
+      const room = await api<CreatedRoom>("/api/rooms", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sourceLang: "en", targetLang: "hu", glossary: loadGlossary() }),
+      });
+      navigate(`/host/${room.code}`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not start the session.");
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="landing">
+      <p className="eyebrow">Live event audio</p>
+      <h1>
+        English on stage.
+        <br />
+        Hungarian in their headphones.
+      </h1>
+      <p className="lede">
+        Start a room, put the QR code on the projector or in a Zoom share, and every phone becomes a receiver.
+        The same translator sits on one device when the conversation is face to face.
+      </p>
+
+      <div className="mode-grid">
+        <article className="mode mode-hero">
+          <p className="mode-kicker">Primary</p>
+          <h2>Live Event Host</h2>
+          <p>One click opens a room code, a join link, and a scannable QR code for the audience.</p>
+          <button type="button" className="btn amber xl" data-testid="start-session" disabled={busy} onClick={() => void startSession()}>
+            {busy ? "Opening the room…" : "Start live session"}
+          </button>
+        </article>
+
+        <article className="mode">
+          <h2>Join with Headphones</h2>
+          <p>Scan the code on stage, or type it if you are already in the Zoom chat.</p>
+          <form
+            className="join-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const next = normalizeRoomCode(code);
+              if (!/^[A-HJ-NP-Z2-9]{6}$/.test(next)) {
+                setError("Enter the 6-character room code.");
+                return;
+              }
+              navigate(`/listen/${next}`);
+            }}
+          >
+            <input
+              data-testid="join-code"
+              value={code}
+              onChange={(event) => setCode(event.target.value.toUpperCase())}
+              placeholder="Room code"
+              aria-label="Room code"
+              maxLength={6}
+              autoCapitalize="characters"
+            />
+            <button type="submit" className="btn ghost" data-testid="join-submit">
+              Listen
+            </button>
+          </form>
+        </article>
+
+        <article className="mode">
+          <h2>1-on-1 Interpreter</h2>
+          <p>One phone between two people. Tap the mic, flip direction, read or hear the line.</p>
+          <button type="button" className="btn ghost" data-testid="mode-interpret" onClick={() => navigate("/interpret")}>
+            Open interpreter
+          </button>
+        </article>
+      </div>
+
+      {error ? <p className="banner">{error}</p> : null}
+
+      <ol className="steps">
+        <li>
+          <strong>01</strong>
+          <span>Host starts the room. English to Hungarian is ready, with Vital Health terms protected.</span>
+        </li>
+        <li>
+          <strong>02</strong>
+          <span>Show the QR on the projector, or share that full-screen view in Zoom.</span>
+        </li>
+        <li>
+          <strong>03</strong>
+          <span>Listeners tap once. Hungarian plays in order, into their headphones.</span>
+        </li>
+      </ol>
+    </div>
+  );
+}

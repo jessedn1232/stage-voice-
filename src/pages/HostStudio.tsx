@@ -1,0 +1,411 @@
+import { useEffect, useState } from "react";
+import { useNavigate, useParams } from "react-router-dom";
+import { langLabel, type LangCode } from "@shared/languages";
+import { demoPhrase } from "@shared/phrasebook";
+import { normalizeRoomCode } from "@shared/rooms";
+import type { WireSegment } from "@shared/wire";
+import { api } from "../api";
+import { GlossaryEditor } from "../components/GlossaryEditor";
+import { LanguagePair } from "../components/LanguagePair";
+import { LevelMeter } from "../components/LevelMeter";
+import { useCapture } from "../hooks/useCapture";
+import { useHealth } from "../hooks/useHealth";
+import { useRoom } from "../hooks/useRoom";
+import { loadGlossary, saveGlossary } from "../lib/glossaryStore";
+import { joinUrl, qrDataUrl } from "../lib/qr";
+
+interface CreatedRoom {
+  code: string;
+}
+
+export function HostStudio() {
+  const params = useParams();
+  const navigate = useNavigate();
+  const code = params.code ? normalizeRoomCode(params.code) : null;
+  const { room, connected, status, ingest } = useRoom(code, "host");
+  const health = useHealth();
+  const [qr, setQr] = useState("");
+  const [stage, setStage] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [error, setError] = useState("");
+  const [missing, setMissing] = useState(false);
+  const [micOn, setMicOn] = useState(false);
+  const [deviceId, setDeviceId] = useState("");
+  const [interim, setInterim] = useState("");
+  const [level, setLevel] = useState(0);
+  const [hearing, setHearing] = useState(false);
+  const [terms, setTerms] = useState<string[]>(() => loadGlossary());
+  const [termsReady, setTermsReady] = useState(false);
+
+  const mode = health?.translationEngine === "openai" ? "neural" : "browser";
+  const sourceLang = room?.sourceLang ?? "en";
+  const targetLang = room?.targetLang ?? "hu";
+  const paused = room?.paused ?? false;
+
+  useEffect(() => {
+    if (!room || termsReady) return;
+    setTerms(room.glossary);
+    setTermsReady(true);
+  }, [room, termsReady]);
+
+  useEffect(() => {
+    if (!code) return;
+    let cancel = false;
+    fetch(`/api/rooms/${code}`)
+      .then((response) => {
+        if (!cancel && response.status === 404) setMissing(true);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancel = true;
+    };
+  }, [code]);
+
+  useEffect(() => {
+    if (!code) return;
+    let cancel = false;
+    void qrDataUrl(joinUrl(code)).then((url) => {
+      if (!cancel) setQr(url);
+    });
+    return () => {
+      cancel = true;
+    };
+  }, [code]);
+
+  useEffect(() => {
+    if (!stage) return;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setStage(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = previous;
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [stage]);
+
+  const { devices } = useCapture({
+    active: Boolean(code) && micOn && !paused,
+    mode,
+    deviceId,
+    sourceLang,
+    onInterim: setInterim,
+    onLevel: setLevel,
+    onHearing: setHearing,
+    onError: setError,
+    onPhraseText: (text) => {
+      void broadcastText(text).catch((cause: unknown) => {
+        setError(cause instanceof Error ? cause.message : "Could not broadcast that line.");
+      });
+    },
+    onPhraseAudio: (blob) => {
+      void broadcastAudio(blob);
+    },
+  });
+
+  async function startRoom() {
+    setCreating(true);
+    setError("");
+    try {
+      const created = await api<CreatedRoom>("/api/rooms", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sourceLang: "en", targetLang: "hu", glossary: loadGlossary() }),
+      });
+      navigate(`/host/${created.code}`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not start the session.");
+      setCreating(false);
+    }
+  }
+
+  async function broadcastText(text: string) {
+    if (!code || paused) return;
+    setError("");
+    const data = await api<{ segment: WireSegment }>(`/api/rooms/${code}/utterance`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+    });
+    ingest({ type: "segment", segment: data.segment, listenerCount: room?.listenerCount ?? 0 });
+  }
+
+  async function broadcastAudio(blob: Blob) {
+    if (!code || paused) return;
+    setError("");
+    const response = await fetch(`/api/rooms/${code}/utterance`, {
+      method: "POST",
+      headers: { "Content-Type": blob.type || "audio/webm" },
+      body: blob,
+    });
+    const data = (await response.json().catch(() => ({}))) as { segment?: WireSegment; message?: string };
+    if (!response.ok || !data.segment) {
+      setError(data.message || "Could not transcribe that phrase.");
+      return;
+    }
+    ingest({ type: "segment", segment: data.segment, listenerCount: room?.listenerCount ?? 0 });
+  }
+
+  async function sendManual(text: string) {
+    setBusy(true);
+    try {
+      await broadcastText(text);
+      setDraft("");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not broadcast that line.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function updateLanguages(source: LangCode, target: LangCode) {
+    if (!code) return;
+    ingest({
+      type: "config",
+      sourceLang: source,
+      targetLang: target,
+      glossary: terms,
+    });
+    try {
+      await api(`/api/rooms/${code}/languages`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sourceLang: source, targetLang: target }),
+      });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not change languages.");
+    }
+  }
+
+  async function updateGlossary(next: string[]) {
+    const saved = saveGlossary(next);
+    setTerms(saved);
+    if (!code) return;
+    try {
+      await api(`/api/rooms/${code}/glossary`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ terms: saved }),
+      });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not save the glossary.");
+    }
+  }
+
+  async function togglePause() {
+    if (!code || !room) return;
+    const next = !room.paused;
+    ingest({ type: "control", paused: next });
+    if (next) setMicOn(false);
+    try {
+      await api(`/api/rooms/${code}/control`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ paused: next }),
+      });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not pause.");
+    }
+  }
+
+  async function copyLink() {
+    if (!code) return;
+    try {
+      await navigator.clipboard.writeText(joinUrl(code));
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+    } catch {
+      setError("Select the join link and copy it.");
+    }
+  }
+
+  if (!code) {
+    return (
+      <section className="empty-studio">
+        <p className="eyebrow">Host studio</p>
+        <h1>Open a live room</h1>
+        <p className="lede">The audience joins with a code. You can test the whole path with the demo phrase before anyone scans.</p>
+        <button type="button" className="btn amber xl" data-testid="start-session" disabled={creating} onClick={() => void startRoom()}>
+          {creating ? "Opening the room…" : "Start live session"}
+        </button>
+        {error ? <p className="banner">{error}</p> : null}
+      </section>
+    );
+  }
+
+  if (missing) {
+    return (
+      <section className="empty-studio">
+        <h1>This room is not active</h1>
+        <button type="button" className="btn amber" onClick={() => navigate("/host")}>
+          Start a new session
+        </button>
+      </section>
+    );
+  }
+
+  const lines = [...(room?.segments ?? [])].reverse();
+  const link = joinUrl(code);
+
+  return (
+    <div className="studio">
+      <section className="booth">
+        <div className="code-block">
+          <p className="eyebrow">Room</p>
+          <p className="room-code" data-testid="room-code">
+            {code}
+          </p>
+          <p className="count" data-testid="listener-count">
+            <strong>{room?.listenerCount ?? 0}</strong> listening
+            <span className={connected ? "dot on" : "dot"} />
+            {status === "live" ? "Live" : status === "reconnecting" ? "Reconnecting" : "Connecting"}
+          </p>
+          {qr ? <img className="qr" data-testid="qr-image" src={qr} alt={`QR code to join room ${code}`} /> : <div className="qr skeleton" />}
+          <p className="join-link">{link}</p>
+          <div className="row">
+            <button type="button" className="btn ghost" onClick={() => void copyLink()}>
+              {copied ? "Copied" : "Copy join link"}
+            </button>
+            <button type="button" className="btn amber" data-testid="show-qr" onClick={() => setStage(true)}>
+              Show QR on stage
+            </button>
+          </div>
+        </div>
+
+        <LanguagePair source={sourceLang} target={targetLang} onChange={(source, target) => void updateLanguages(source, target)} />
+
+        <div className="mic-box">
+          <div className="mic-head">
+            <h2>{micOn && !paused ? (hearing ? "Hearing" : "Microphone live") : "Microphone"}</h2>
+            <p data-testid="capture-mode">
+              {mode === "neural"
+                ? "Neural transcription uses the selected microphone, interface, or Zoom device."
+                : "Browser Fallback listens through the browser speech recognizer. The meter follows the selected device."}
+            </p>
+          </div>
+          <LevelMeter level={micOn && !paused ? level : 0} />
+          <label className="device">
+            <span>Input</span>
+            <select
+              data-testid="mic-device"
+              value={deviceId}
+              onChange={(event) => setDeviceId(event.target.value)}
+              disabled={!micOn}
+            >
+              <option value="">System default</option>
+              {devices.map((device) => (
+                <option key={device.deviceId} value={device.deviceId}>
+                  {device.label || "Audio input"}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="row">
+            <button
+              type="button"
+              className="btn amber"
+              data-testid="mic-toggle"
+              aria-pressed={micOn}
+              disabled={paused}
+              onClick={() => {
+                setError("");
+                setMicOn((value) => !value);
+              }}
+            >
+              {micOn ? "Stop microphone" : "Enable microphone"}
+            </button>
+            <button type="button" className="btn ghost" data-testid="pause-toggle" onClick={() => void togglePause()}>
+              {paused ? "Resume broadcast" : "Pause broadcast"}
+            </button>
+          </div>
+          {interim ? (
+            <p className="interim" data-testid="interim">
+              {interim}
+            </p>
+          ) : null}
+        </div>
+
+        <form
+          className="broadcast-box"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void sendManual(draft);
+          }}
+        >
+          <label htmlFor="manual">Broadcast a typed line</label>
+          <textarea
+            id="manual"
+            data-testid="manual-text"
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            placeholder="Type what you would have said…"
+            rows={3}
+            disabled={paused}
+          />
+          <div className="row">
+            <button type="submit" className="btn ghost" disabled={paused || busy || !draft.trim()}>
+              Broadcast text
+            </button>
+            <button
+              type="button"
+              className="btn amber"
+              data-testid="send-demo"
+              disabled={paused || busy}
+              onClick={() => void sendManual(demoPhrase(sourceLang))}
+            >
+              {busy ? "Sending…" : "Send Demo Phrase"}
+            </button>
+          </div>
+        </form>
+
+        {paused ? <p className="banner">Paused. The audience will not receive new lines.</p> : null}
+        {error ? (
+          <p className="banner" data-testid="broadcast-error">
+            {error}
+          </p>
+        ) : null}
+
+        <GlossaryEditor terms={terms} onChange={(next) => void updateGlossary(next)} />
+      </section>
+
+      <section className="feed" aria-live="polite">
+        <header className="feed-head">
+          <h2>Live transcript</h2>
+          <p>
+            {langLabel(sourceLang)} → {langLabel(targetLang)}
+          </p>
+        </header>
+        {lines.length === 0 ? (
+          <p className="waiting">Translations land here. Send the demo phrase to test the headphone path before the room fills.</p>
+        ) : (
+          <ol className="lines">
+            {lines.map((segment) => (
+              <li key={segment.id} data-testid="transcript-line">
+                <p className="heard">{segment.translatedText}</p>
+                <p className="spoken">{segment.sourceText}</p>
+              </li>
+            ))}
+          </ol>
+        )}
+      </section>
+
+      {stage && qr ? (
+        <div className="stage-modal" data-testid="qr-modal" role="dialog" aria-modal="true" aria-label="Room QR code">
+          <button type="button" className="stage-close" onClick={() => setStage(false)}>
+            Hide
+          </button>
+          <div className="stage-card">
+            <img src={qr} alt={`QR code to join room ${code}`} />
+            <p className="stage-code">{code}</p>
+            <p>Scan to listen on headphones</p>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}

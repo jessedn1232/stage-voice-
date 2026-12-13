@@ -1,0 +1,74 @@
+import { describe, expect, it } from "vitest";
+import { LANGS } from "../shared/languages";
+import { PHRASES, demoPhrase, lookupPhrase, phraseKeyCounts } from "../shared/phrasebook";
+import { buildSystemPrompt, translateText } from "../shared/translate";
+import { coercePair, flipPair } from "../shared/languages";
+
+describe("translation", () => {
+  it("translates the demo phrase offline and keeps every brand term", () => {
+    expect(lookupPhrase("Thank you!", "en", "hu")).toBe("Köszönöm.");
+    expect(demoPhrase("hu")).toContain("Vital Health");
+    expect(demoPhrase("hu")).toContain("Vital Sense");
+    expect(demoPhrase("hu")).toContain("Elite Pack");
+    expect(demoPhrase("hu")).toContain("Diamond");
+    expect(demoPhrase("hu")).toContain("VitalHealth Global");
+    expect(lookupPhrase(demoPhrase("hu"), "hu", "en")).toBe(demoPhrase("en"));
+    expect(lookupPhrase(demoPhrase("en"), "en", "de")).toContain("Vital Sense");
+  });
+
+  it("keeps phrasebook keys unique in every language", () => {
+    const counts = phraseKeyCounts();
+    for (const lang of LANGS) expect(counts[lang.code]).toBe(PHRASES.length);
+  });
+
+  it("uses the phrasebook without a key and refuses free speech", async () => {
+    const known = await translateText({
+      text: demoPhrase("en"),
+      sourceLang: "en",
+      targetLang: "hu",
+      mode: "offline",
+    });
+    expect(known.ok).toBe(true);
+    if (known.ok) expect(known.text).toBe(demoPhrase("hu"));
+    const unknown = await translateText({
+      text: "The quarterly forecast changed overnight.",
+      sourceLang: "en",
+      targetLang: "hu",
+      mode: "offline",
+    });
+    expect(unknown.ok).toBe(false);
+    if (!unknown.ok) expect(unknown.error).toBe("needs-neural");
+  });
+
+  it("restores glossary tokens after neural translation", async () => {
+    const result = await translateText({
+      text: "The Elite Pack helps Diamond members of Vital Health.",
+      sourceLang: "en",
+      targetLang: "hu",
+      glossary: ["Elite Pack", "Diamond", "Vital Health"],
+      mode: "openai",
+      complete: async (_system, user) => `"${user.replace("helps", "segít")}"`,
+    });
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.engine).toBe("openai");
+      expect(result.text).toContain("Elite Pack");
+      expect(result.text).toContain("Diamond");
+      expect(result.text).toContain("Vital Health");
+      expect(result.text).toContain("segít");
+      expect(result.text).not.toContain("XHTERM");
+      expect(result.text.startsWith('"')).toBe(false);
+    }
+  });
+
+  it("tells the model to preserve placeholder tokens", () => {
+    const prompt = buildSystemPrompt("en", "hu", ["XHTERM00X"]);
+    expect(prompt).toContain("Hungarian");
+    expect(prompt).toContain("XHTERM00X");
+  });
+
+  it("flips a language pair without collapsing it", () => {
+    expect(flipPair("en", "hu")).toEqual(["hu", "en"]);
+    expect(coercePair("hu", "hu", "source")).toEqual(["hu", "en"]);
+  });
+});
