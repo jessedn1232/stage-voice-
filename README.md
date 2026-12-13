@@ -2,12 +2,12 @@
 
 Live-event voice translation for an English-speaking presenter and a headphone-wearing audience, plus a one-phone interpreter for a face-to-face conversation.
 
-English → Hungarian is the default pair. Spanish, French, German, and Romanian are in the same selectors, and any pair can be flipped.
+English → Hungarian is the default pair. French, Spanish, German, and Romanian sit in the same selectors, any pair can be flipped, and each listener can choose the language they hear.
 
 ## Modes
 
 - **Live Event Host** — one click creates a room code, a join link, and a QR code. **Show QR on stage** fills the screen for a projector or a Zoom share. Speech is segmented phrase by phrase. Listeners get the translation together.
-- **Join with Headphones** — open `/listen/<roomCode>` on a phone. **Tap to Start Headphone Audio** unlocks mobile playback. Lines play in order, with speed from 0.9× to 1.25×, an **AI Voice ON / Captions only** toggle, and replay.
+- **Join with Headphones** — open `/listen/<roomCode>` on a phone. Pick English, Hungarian, French, Spanish, German, or Romanian. **Tap to Start Headphone Audio** unlocks mobile playback. Lines play in that language, in order, with speed from 0.9× to 1.25×, an **AI Voice ON / Captions only** toggle, and replay.
 - **1-on-1 Interpreter** — tap the amber mic, read the translation on a large card, flip direction, and optionally hear it. Same glossary and voice pipeline as the room.
 
 ## Run it
@@ -43,7 +43,7 @@ With no keys, StageVoice still translates arbitrary speech and speaks it:
 
 - The host and the 1-on-1 interpreter use the browser speech recognizer (Chrome, Edge, or Safari). Words show on screen as they are heard. Typed lines and **Send Demo Phrase** do not need a microphone.
 - Translation calls Google Translate, then MyMemory if Google is unreachable, and uses the built-in phrasebook only when the server has no network. Glossary terms such as Vital Health stay spelled as written.
-- Listeners hear a free neural voice (Microsoft Edge neural TTS, with Google Translate speech if that fails), served as audio from the server. If both are unreachable, the phone uses `SpeechSynthesis`.
+- Listeners hear a free neural voice (Microsoft Edge neural TTS, with Google Translate speech if that fails), served as audio from the server. If both are unreachable, the phone uses `SpeechSynthesis`. Voices and recognition locales cover English (`en-US`), Hungarian (`hu-HU`), French (`fr-FR`), Spanish (`es-ES`), German (`de-DE`), and Romanian (`ro-RO`).
 
 On iPhone, the hardware silent switch can mute browser speech. Neural audio plays through the normal audio element and is the reliable headphone path. The first tap is required either way. The badge reads **Browser Fallback** only after server speech synthesis has failed.
 

@@ -6,6 +6,7 @@ import express, { type Request } from "express";
 import { WebSocketServer, type WebSocket } from "ws";
 import { createChainMap } from "../shared/chain";
 import { enginesFromEnv, type EngineSelection, type VoiceEngine } from "../shared/engines";
+import { normalizeGlossary } from "../shared/glossary";
 import { isLangCode, type LangCode } from "../shared/languages";
 import { createRoomStore, normalizeRoomCode, type RoomStore } from "../shared/rooms";
 import { translateText, type FreeTranslator } from "../shared/translate";
@@ -74,6 +75,15 @@ export function createApp(deps: AppDeps = {}) {
   const clients = new Set<Client>();
   const audio = new Map<string, AudioFile>();
   const audioOrder: string[] = [];
+  const heardCache = new Map<string, HeardPayload>();
+  const heardInflight = new Map<string, Promise<HeardPayload>>();
+
+  interface HeardPayload {
+    text: string;
+    lang: LangCode;
+    audioUrl: string | null;
+    voiceEngine: VoiceEngine;
+  }
 
   const app = express();
   app.disable("x-powered-by");
@@ -336,6 +346,83 @@ export function createApp(deps: AppDeps = {}) {
       const message = error instanceof Error ? error.message : "Could not broadcast that line.";
       const status = /transcription|neural/i.test(message) ? 409 : 400;
       res.status(status).json({ error: "utterance", message });
+    }
+  });
+
+  async function renderHeard(
+    text: string,
+    sourceLang: LangCode,
+    targetLang: LangCode,
+    glossary: readonly string[] | undefined,
+  ): Promise<HeardPayload> {
+    const applied = normalizeGlossary(glossary ? [...glossary] : undefined);
+    const key = `${sourceLang}|${targetLang}|${applied.join("\u0001")}|${text}`;
+    const cached = heardCache.get(key);
+    if (cached) return cached;
+    const pending = heardInflight.get(key);
+    if (pending) return pending;
+    const job = (async () => {
+      if (sourceLang === targetLang) {
+        const speech = await synthesize(text, targetLang);
+        return {
+          text,
+          lang: targetLang,
+          audioUrl: speech.audio ? saveAudio(speech.audio, speech.contentType ?? "audio/mpeg") : null,
+          voiceEngine: speech.engine,
+        };
+      }
+      const produced = await speakableSegment(text, sourceLang, targetLang, applied);
+      if (!produced.ok) {
+        throw Object.assign(new Error(produced.message), { status: produced.status, code: produced.error });
+      }
+      return {
+        text: produced.segment.translatedText,
+        lang: targetLang,
+        audioUrl: produced.segment.audioUrl,
+        voiceEngine: produced.segment.voiceEngine,
+      };
+    })();
+    heardInflight.set(key, job);
+    try {
+      const result = await job;
+      if (heardCache.size > 80) {
+        const oldest = heardCache.keys().next().value;
+        if (oldest) heardCache.delete(oldest);
+      }
+      heardCache.set(key, result);
+      return result;
+    } finally {
+      heardInflight.delete(key);
+    }
+  }
+
+  app.post("/api/hear", async (req, res) => {
+    const body = (req.body ?? {}) as {
+      text?: unknown;
+      sourceLang?: unknown;
+      targetLang?: unknown;
+      glossary?: unknown;
+    };
+    if (!isLangCode(body.sourceLang) || !isLangCode(body.targetLang)) {
+      res.status(400).json({ error: "bad-language", message: "Choose a supported language." });
+      return;
+    }
+    const text = typeof body.text === "string" ? body.text.replace(/\s+/g, " ").trim() : "";
+    if (!text) {
+      res.status(400).json({ error: "empty", message: "Nothing to translate." });
+      return;
+    }
+    const glossary = Array.isArray(body.glossary)
+      ? body.glossary.filter((term): term is string => typeof term === "string")
+      : undefined;
+    try {
+      const heard = await renderHeard(text, body.sourceLang, body.targetLang, glossary);
+      res.json(heard);
+    } catch (error) {
+      const status = typeof (error as { status?: unknown }).status === "number" ? (error as { status: number }).status : 502;
+      const code = typeof (error as { code?: unknown }).code === "string" ? (error as { code: string }).code : "failed";
+      const message = error instanceof Error ? error.message : "Could not translate that line.";
+      res.status(status).json({ error: code, message });
     }
   });
 

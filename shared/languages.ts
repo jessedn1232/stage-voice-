@@ -1,10 +1,10 @@
 export const LANGS = [
-  { code: "en", label: "English", tag: "en-US" },
-  { code: "hu", label: "Hungarian", tag: "hu-HU" },
-  { code: "es", label: "Spanish", tag: "es-ES" },
-  { code: "fr", label: "French", tag: "fr-FR" },
-  { code: "de", label: "German", tag: "de-DE" },
-  { code: "ro", label: "Romanian", tag: "ro-RO" },
+  { code: "en", label: "English", tag: "en-US", flag: "🇺🇸", short: "EN" },
+  { code: "hu", label: "Hungarian", tag: "hu-HU", flag: "🇭🇺", short: "HU" },
+  { code: "fr", label: "French", tag: "fr-FR", flag: "🇫🇷", short: "FR" },
+  { code: "es", label: "Spanish", tag: "es-ES", flag: "🇪🇸", short: "ES" },
+  { code: "de", label: "German", tag: "de-DE", flag: "🇩🇪", short: "DE" },
+  { code: "ro", label: "Romanian", tag: "ro-RO", flag: "🇷🇴", short: "RO" },
 ] as const;
 
 export type LangCode = (typeof LANGS)[number]["code"];
@@ -19,6 +19,12 @@ export function langLabel(code: LangCode): string {
 
 export function speechTag(code: LangCode): string {
   return LANGS.find((lang) => lang.code === code)?.tag ?? "en-US";
+}
+
+/** Flag plus name, used by every language selector. */
+export function languageOptionLabel(code: LangCode): string {
+  const lang = LANGS.find((item) => item.code === code);
+  return lang ? `${lang.flag} ${lang.label}` : code;
 }
 
 export function flipPair(source: LangCode, target: LangCode): [LangCode, LangCode] {

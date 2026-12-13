@@ -1,4 +1,4 @@
-import { LANGS, coercePair, type LangCode } from "@shared/languages";
+import { LANGS, coercePair, languageOptionLabel, type LangCode } from "@shared/languages";
 
 export function LanguagePair({
   source,
@@ -18,6 +18,7 @@ export function LanguagePair({
         <select
           aria-label="Spoken language"
           id={`${id}-source`}
+          data-testid={`${id}-spoken`}
           value={source}
           onChange={(event) => {
             const next = event.target.value as LangCode;
@@ -27,7 +28,7 @@ export function LanguagePair({
         >
           {LANGS.map((lang) => (
             <option key={lang.code} value={lang.code}>
-              {lang.label}
+              {languageOptionLabel(lang.code)}
             </option>
           ))}
         </select>
@@ -55,6 +56,7 @@ export function LanguagePair({
         <select
           aria-label="Heard language"
           id={`${id}-target`}
+          data-testid={`${id}-heard`}
           value={target}
           onChange={(event) => {
             const next = event.target.value as LangCode;
@@ -64,7 +66,7 @@ export function LanguagePair({
         >
           {LANGS.map((lang) => (
             <option key={lang.code} value={lang.code}>
-              {lang.label}
+              {languageOptionLabel(lang.code)}
             </option>
           ))}
         </select>

@@ -34,12 +34,12 @@ export function Landing() {
     <div className="landing">
       <p className="eyebrow">Live event audio</p>
       <h1>
-        English on stage.
+        Speak in one language.
         <br />
-        Hungarian in their headphones.
+        They hear their own.
       </h1>
       <p className="lede">
-        Start a room, put the QR code on the projector or in a Zoom share, and every phone becomes a receiver.
+        English, Hungarian, French, Spanish, German, and Romanian. Start a room, put the QR on the projector or in a Zoom share, and every phone plays the language that listener picked.
         The same translator sits on one device when the conversation is face to face.
       </p>
 
@@ -97,7 +97,7 @@ export function Landing() {
       <ol className="steps">
         <li>
           <strong>01</strong>
-          <span>Host starts the room. English to Hungarian is ready, with Vital Health terms protected.</span>
+          <span>Host starts the room and chooses the speaking language and the audience default. Vital Health terms stay protected.</span>
         </li>
         <li>
           <strong>02</strong>
@@ -105,7 +105,7 @@ export function Landing() {
         </li>
         <li>
           <strong>03</strong>
-          <span>Listeners tap once. Hungarian plays in order, into their headphones.</span>
+          <span>Listeners pick their language and tap once. Captions and the AI voice follow that choice.</span>
         </li>
       </ol>
     </div>
