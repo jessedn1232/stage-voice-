@@ -9,6 +9,17 @@ export default defineConfig({
       "@shared": path.resolve(__dirname, "shared"),
     },
   },
+  build: {
+    rollupOptions: {
+      input: {
+        main: path.resolve(__dirname, "index.html"),
+        sw: path.resolve(__dirname, "src/sw.ts"),
+      },
+      output: {
+        entryFileNames: (chunkInfo) => (chunkInfo.name === "sw" ? "sw.js" : "assets/[name]-[hash].js"),
+      },
+    },
+  },
   server: {
     port: 5173,
     proxy: {
