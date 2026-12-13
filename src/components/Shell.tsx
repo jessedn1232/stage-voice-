@@ -1,6 +1,7 @@
 import { NavLink, useLocation } from "react-router-dom";
 import type { ReactNode } from "react";
 import { useHealth } from "../hooks/useHealth";
+import { InstallPrompt } from "./InstallPrompt";
 
 export function Shell({ children }: { children: ReactNode }) {
   const health = useHealth();
@@ -38,6 +39,7 @@ export function Shell({ children }: { children: ReactNode }) {
           {label}
         </p>
       </header>
+      <InstallPrompt />
       <main>{children}</main>
     </div>
   );

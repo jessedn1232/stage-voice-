@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { createServer, type Server } from "node:http";
-import express, { type Request } from "express";
+import express, { type Request, type Response } from "express";
 import { WebSocketServer, type WebSocket } from "ws";
 import { createChainMap } from "../shared/chain";
 import { enginesFromEnv, type EngineSelection, type VoiceEngine } from "../shared/engines";
@@ -32,6 +32,8 @@ export interface AppDeps {
   freeSpeak?: (text: string, lang: LangCode) => Promise<{ engine: "edge" | "google"; audio: Buffer }>;
   synthesize?: (text: string, lang: LangCode) => Promise<Synthesis>;
   transcribe?: (audio: Buffer, mime: string, lang: LangCode) => Promise<string>;
+  /** Built client directory. Defaults to ./dist when that folder contains index.html. */
+  staticRoot?: string;
 }
 
 interface Client {
@@ -48,6 +50,24 @@ interface AudioFile {
 }
 
 const AUDIO_TTL_MS = 30 * 60 * 1000;
+
+function applyStaticHeaders(res: Response, filePath: string) {
+  const base = path.basename(filePath);
+  if (base === "manifest.webmanifest" || base === "manifest.json") {
+    res.setHeader("Content-Type", "application/manifest+json; charset=utf-8");
+    res.setHeader("Cache-Control", "no-cache");
+    return;
+  }
+  if (base === "sw.js") {
+    res.setHeader("Content-Type", "application/javascript; charset=utf-8");
+    res.setHeader("Cache-Control", "no-cache");
+    res.setHeader("Service-Worker-Allowed", "/");
+    return;
+  }
+  if (base === "index.html") {
+    res.setHeader("Cache-Control", "no-cache");
+  }
+}
 
 function param(value: string | string[] | undefined): string {
   if (Array.isArray(value)) return value[0] ?? "";
@@ -459,10 +479,17 @@ export function createApp(deps: AppDeps = {}) {
   }, 25000);
   heartbeat.unref?.();
 
-  const dist = path.resolve("dist");
+  const dist = path.resolve(deps.staticRoot ?? "dist");
   const indexHtml = path.join(dist, "index.html");
   if (existsSync(indexHtml)) {
-    app.use(express.static(dist, { index: false }));
+    app.use(
+      express.static(dist, {
+        index: false,
+        setHeaders(res, filePath) {
+          applyStaticHeaders(res, filePath);
+        },
+      }),
+    );
     app.use((req, res, next) => {
       if (req.method !== "GET" && req.method !== "HEAD") {
         next();
