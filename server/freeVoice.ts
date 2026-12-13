@@ -10,11 +10,28 @@ const USER_AGENT =
 export const FREE_VOICES: Record<LangCode, string> = {
   en: "en-US-AriaNeural",
   hu: "hu-HU-NoemiNeural",
-  es: "es-ES-ElviraNeural",
   fr: "fr-FR-DeniseNeural",
+  es: "es-ES-ElviraNeural",
   de: "de-DE-KatjaNeural",
   ro: "ro-RO-AlinaNeural",
 };
+
+/**
+ * Google Translate speech `tl` values. These six languages use ISO 639-1;
+ * the browser fallback uses the BCP-47 tag from `speechTag` instead.
+ */
+export const GOOGLE_TTS_LANG: Record<LangCode, string> = {
+  en: "en",
+  hu: "hu",
+  fr: "fr",
+  es: "es",
+  de: "de",
+  ro: "ro",
+};
+
+export function googleTtsLang(lang: LangCode): string {
+  return GOOGLE_TTS_LANG[lang];
+}
 
 function escapeXml(value: string): string {
   return value
@@ -61,7 +78,7 @@ export async function edgeSpeak(text: string, lang: LangCode): Promise<Buffer> {
 export async function googleSpeak(text: string, lang: LangCode, fetchImpl: typeof fetch = fetch): Promise<Buffer> {
   const chunks: Buffer[] = [];
   for (const part of pieces(text, 180)) {
-    const url = `https://translate.googleapis.com/translate_tts?ie=UTF-8&client=gtx&tl=${lang}&q=${encodeURIComponent(part)}`;
+    const url = `https://translate.googleapis.com/translate_tts?ie=UTF-8&client=gtx&tl=${googleTtsLang(lang)}&q=${encodeURIComponent(part)}`;
     const response = await withTimeout(
       fetchImpl(url, { headers: { "User-Agent": USER_AGENT, Referer: "https://translate.google.com/" } }),
       8000,

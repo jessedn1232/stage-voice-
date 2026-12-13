@@ -2,8 +2,11 @@ import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
 import { createApp, type AppDeps } from "../server/app";
+import { LANGS } from "../shared/languages";
 import { demoPhrase } from "../shared/phrasebook";
 import type { ServerMessage, WireSegment } from "../shared/wire";
+
+const BRANDS = ["Vital Health", "VitalHealth Global", "Vital Sense", "Elite Pack", "Diamond"] as const;
 
 async function listen(deps: AppDeps = {}) {
   const created = createApp({ env: {}, freeProviders: false, ...deps });
@@ -126,6 +129,85 @@ describe("broadcast server", () => {
     expect(response.status).toBe(200);
     const body = (await response.json()) as { segment: WireSegment };
     expect(body.segment.translatedText).toBe(demoPhrase("en"));
+  });
+
+  it("translates the demo phrase across every supported pair and keeps brand terms", async () => {
+    for (const source of LANGS) {
+      for (const target of LANGS) {
+        if (source.code === target.code) continue;
+        const response = await fetch(`${app.base}/api/interpret`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: demoPhrase(source.code), sourceLang: source.code, targetLang: target.code }),
+        });
+        expect(response.status, `${source.code}->${target.code}`).toBe(200);
+        const body = (await response.json()) as { segment: WireSegment };
+        expect(body.segment.translatedText, `${source.code}->${target.code}`).toBe(demoPhrase(target.code));
+        for (const term of BRANDS) expect(body.segment.translatedText).toContain(term);
+      }
+    }
+  });
+
+  it("lets a listener hear a language other than the room default", async () => {
+    const created = await fetch(`${app.base}/api/rooms`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sourceLang: "de", targetLang: "ro" }),
+    });
+    expect(created.status).toBe(201);
+    const room = (await created.json()) as { code: string; sourceLang: string; targetLang: string };
+    expect(room.sourceLang).toBe("de");
+    expect(room.targetLang).toBe("ro");
+
+    const changed = await fetch(`${app.base}/api/rooms/${room.code}/languages`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sourceLang: "fr", targetLang: "es" }),
+    });
+    expect(changed.status).toBe(200);
+
+    const uttered = await fetch(`${app.base}/api/rooms/${room.code}/utterance`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: demoPhrase("fr") }),
+    });
+    const broadcast = (await uttered.json()) as { segment: WireSegment };
+    expect(uttered.status).toBe(200);
+    expect(broadcast.segment.translatedText).toBe(demoPhrase("es"));
+
+    const heard = await fetch(`${app.base}/api/hear`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text: broadcast.segment.sourceText,
+        sourceLang: "fr",
+        targetLang: "ro",
+        glossary: [...BRANDS],
+      }),
+    });
+    const body = (await heard.json()) as { text: string; lang: string; voiceEngine: string };
+    expect(heard.status).toBe(200);
+    expect(body.lang).toBe("ro");
+    expect(body.text).toBe(demoPhrase("ro"));
+    expect(body.voiceEngine).toBe("browser");
+    for (const term of BRANDS) expect(body.text).toContain(term);
+
+    const original = await fetch(`${app.base}/api/hear`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: demoPhrase("fr"), sourceLang: "fr", targetLang: "fr" }),
+    });
+    const same = (await original.json()) as { text: string; lang: string };
+    expect(original.status).toBe(200);
+    expect(same.lang).toBe("fr");
+    expect(same.text).toBe(demoPhrase("fr"));
+
+    const rejected = await fetch(`${app.base}/api/hear`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "Hello", sourceLang: "en", targetLang: "pt" }),
+    });
+    expect(rejected.status).toBe(400);
   });
 
   it("refuses free speech in offline mode", async () => {
@@ -262,6 +344,45 @@ describe("free live translation and voice", () => {
     const audio = await fetch(`${app.base}${body.segment.audioUrl}`);
     expect(audio.headers.get("content-type")).toContain("audio/mpeg");
     expect(Buffer.from(await audio.arrayBuffer()).toString()).toBe("free-mp3");
+  });
+
+  it("renders listener audio for French, Spanish, German, and Romanian without translating brand terms", async () => {
+    const spoken: string[] = [];
+    const base = app.base;
+    for (const lang of ["fr", "es", "de", "ro"] as const) {
+      const response = await fetch(`${base}/api/hear`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: "The Elite Pack helps Diamond members of Vital Health.",
+          sourceLang: "en",
+          targetLang: lang,
+          glossary: ["Elite Pack", "Diamond", "Vital Health", "VitalHealth Global", "Vital Sense"],
+        }),
+      });
+      const body = (await response.json()) as { text: string; lang: string; voiceEngine: string; audioUrl: string };
+      expect(response.status, lang).toBe(200);
+      expect(body.lang).toBe(lang);
+      expect(body.voiceEngine).toBe("edge");
+      expect(body.text).toContain("Elite Pack");
+      expect(body.text).toContain("Diamond");
+      expect(body.text).toContain("Vital Health");
+      expect(body.text).not.toContain("ZGLOSSARY");
+      expect(body.audioUrl).toMatch(/^\/api\/audio\//);
+      spoken.push(body.audioUrl);
+    }
+    const again = await fetch(`${base}/api/hear`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text: "The Elite Pack helps Diamond members of Vital Health.",
+        sourceLang: "en",
+        targetLang: "fr",
+        glossary: ["Elite Pack", "Diamond", "Vital Health", "VitalHealth Global", "Vital Sense"],
+      }),
+    });
+    const cached = (await again.json()) as { audioUrl: string };
+    expect(cached.audioUrl).toBe(spoken[0]);
   });
 });
 

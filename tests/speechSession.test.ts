@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { LANGS, speechTag } from "../shared/languages";
 import {
   openSpeechSession,
   opensDeviceCapture,
@@ -33,6 +34,24 @@ class FakeRecognition implements SpeechRecognitionLike {
 }
 
 describe("microphone capture", () => {
+  it("sets the recognizer to the BCP-47 tag for every supported language", () => {
+    for (const lang of LANGS) {
+      const rec = new FakeRecognition();
+      const session = openSpeechSession(rec, {
+        langTag: speechTag(lang.code),
+        schedule: () => 1,
+        clear: () => undefined,
+        onInterim: () => undefined,
+        onPhrase: () => undefined,
+        onError: () => undefined,
+        onHearing: () => undefined,
+      });
+      expect(session.start()).toBe(true);
+      expect(rec.lang).toBe(lang.tag);
+      session.stop();
+    }
+  });
+
   it("does not open the device while browser speech recognition is active", () => {
     expect(opensDeviceCapture("browser")).toBe(false);
     expect(opensDeviceCapture("neural")).toBe(true);

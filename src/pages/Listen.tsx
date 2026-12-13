@@ -1,12 +1,34 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { langLabel } from "@shared/languages";
+import { isLangCode, langLabel, type LangCode } from "@shared/languages";
+import { planListenerLine } from "@shared/listener";
 import { normalizeRoomCode } from "@shared/rooms";
+import type { VoiceEngine } from "@shared/engines";
 import type { WireSegment } from "@shared/wire";
+import { api } from "../api";
+import { HearLanguage } from "../components/HearLanguage";
 import { VoiceControls } from "../components/VoiceControls";
 import { useRoom } from "../hooks/useRoom";
 import { useSpeaker } from "../hooks/useSpeaker";
 import { unlockAudioSync, type SpokenLine } from "../lib/speaker";
+
+const HEAR_KEY = "stagevoice.hear";
+
+interface HeardPayload {
+  text: string;
+  lang: LangCode;
+  audioUrl: string | null;
+  voiceEngine: VoiceEngine;
+}
+
+function storedHear(): LangCode | null {
+  try {
+    const value = localStorage.getItem(HEAR_KEY);
+    return isLangCode(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
 
 function toLine(segment: WireSegment): SpokenLine {
   return {
@@ -23,10 +45,21 @@ export function ListenPage() {
   const code = params.code ? normalizeRoomCode(params.code) : null;
   const [entry, setEntry] = useState("");
   const [missing, setMissing] = useState(false);
+  const [chosen, setChosen] = useState<LangCode | null>(storedHear);
+  const [renderedAt, setRenderedAt] = useState(0);
+  const [hearError, setHearError] = useState("");
   const { room, connected, status } = useRoom(missing ? null : code, "listener");
   const speaker = useSpeaker();
   const { unlocked, enabled, enqueue, setEnabled, unlock } = speaker;
+  const hearLang = chosen ?? room?.targetLang ?? "hu";
+  const segmentKey = (room?.segments ?? []).map((segment) => segment.id).join(",");
+  const glossaryKey = (room?.glossary ?? []).join("\n");
   const seen = useRef(new Set<string>());
+  const lines = useRef(new Map<string, SpokenLine>());
+  const generation = useRef(0);
+  const glossarySeen = useRef(glossaryKey);
+  const roomRef = useRef(room);
+  roomRef.current = room;
 
   useEffect(() => {
     if (!code) return;
@@ -42,13 +75,89 @@ export function ListenPage() {
   }, [code]);
 
   useEffect(() => {
-    if (!unlocked || !room) return;
-    for (const segment of room.segments) {
-      if (seen.current.has(segment.id)) continue;
-      seen.current.add(segment.id);
-      if (enabled) enqueue(toLine(segment));
+    const current = roomRef.current;
+    if (!current) return;
+    if (glossarySeen.current !== glossaryKey) {
+      glossarySeen.current = glossaryKey;
+      lines.current.clear();
     }
-  }, [room, unlocked, enabled, enqueue]);
+    const lang = chosen ?? current.targetLang;
+    let seeded = false;
+    for (const segment of current.segments) {
+      const key = `${segment.id}:${lang}`;
+      if (lines.current.has(key)) continue;
+      const plan = planListenerLine(segment, lang);
+      if (plan.action !== "use") continue;
+      lines.current.set(key, { id: segment.id, text: plan.text, lang, audioUrl: plan.audioUrl });
+      seeded = true;
+    }
+    if (seeded) setRenderedAt((value) => value + 1);
+
+    const missingLines = current.segments.filter((segment) => !lines.current.has(`${segment.id}:${lang}`));
+    if (missingLines.length === 0) return;
+    const gen = ++generation.current;
+    let cancel = false;
+    void (async () => {
+      for (const segment of [...missingLines].reverse()) {
+        if (cancel || gen !== generation.current) return;
+        const plan = planListenerLine(segment, lang);
+        if (plan.action !== "render") continue;
+        const key = `${segment.id}:${lang}`;
+        try {
+          const heard = await api<HeardPayload>("/api/hear", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              text: plan.text,
+              sourceLang: plan.sourceLang,
+              targetLang: plan.targetLang,
+              glossary: current.glossary,
+            }),
+          });
+          if (cancel || gen !== generation.current) return;
+          lines.current.set(key, { id: segment.id, text: heard.text, lang: heard.lang, audioUrl: heard.audioUrl });
+          setHearError("");
+        } catch (cause) {
+          if (cancel || gen !== generation.current) return;
+          lines.current.set(key, toLine(segment));
+          setHearError(cause instanceof Error ? cause.message : "Could not switch language for that line.");
+        }
+        setRenderedAt((value) => value + 1);
+      }
+    })();
+    return () => {
+      cancel = true;
+    };
+  }, [segmentKey, glossaryKey, chosen, room?.targetLang]);
+
+  useEffect(() => {
+    const current = roomRef.current;
+    if (!unlocked || !enabled || !current) return;
+    const lang = chosen ?? current.targetLang;
+    for (const segment of current.segments) {
+      if (seen.current.has(segment.id)) continue;
+      const line = lines.current.get(`${segment.id}:${lang}`);
+      if (!line) break;
+      seen.current.add(segment.id);
+      enqueue(line);
+    }
+  }, [segmentKey, unlocked, enabled, enqueue, chosen, room?.targetLang, renderedAt]);
+
+  function choose(lang: LangCode) {
+    setChosen(lang);
+    setHearError("");
+    try {
+      localStorage.setItem(HEAR_KEY, lang);
+    } catch {
+      /* private mode */
+    }
+  }
+
+  function caption(segment: WireSegment): { text: string; ready: boolean; line: SpokenLine } {
+    const cached = lines.current.get(`${segment.id}:${hearLang}`);
+    if (cached) return { text: cached.text, ready: true, line: cached };
+    return { text: segment.translatedText, ready: segment.targetLang === hearLang, line: toLine(segment) };
+  }
 
   if (!code) {
     return (
@@ -96,6 +205,8 @@ export function ListenPage() {
   const segments = room?.segments ?? [];
   const current = segments[segments.length - 1];
   const earlier = segments.slice(0, -1).reverse();
+  const currentCaption = current ? caption(current) : null;
+  void renderedAt;
 
   function arm(captionsOnly: boolean) {
     unlockAudioSync();
@@ -115,17 +226,19 @@ export function ListenPage() {
           Room <strong data-testid="room-code">{code}</strong>
         </p>
         <p>
-          {room ? `${langLabel(room.sourceLang)} → ${langLabel(room.targetLang)}` : status === "reconnecting" ? "Reconnecting" : "Connecting"}
+          {room ? `${langLabel(room.sourceLang)} → ${langLabel(hearLang)}` : status === "reconnecting" ? "Reconnecting" : "Connecting"}
           <span className={connected ? "dot on" : "dot"} />
         </p>
       </div>
 
+      {room ? <HearLanguage value={hearLang} roomDefault={room.targetLang} onChange={choose} /> : null}
+
       <article className="now-card" aria-live="polite">
         {room?.paused ? <p className="banner">The presenter paused.</p> : null}
-        {current ? (
+        {current && currentCaption ? (
           <>
-            <p className="now-kicker">Now</p>
-            <h1 data-testid="current-translation">{current.translatedText}</h1>
+            <p className="now-kicker">{currentCaption.ready ? "Now" : `Translating to ${langLabel(hearLang)}`}</p>
+            <h1 data-testid="current-translation">{currentCaption.text}</h1>
             <p className="now-source" data-testid="current-source">
               {current.sourceText}
             </p>
@@ -156,42 +269,46 @@ export function ListenPage() {
         <section className="history">
           <h2>Earlier</h2>
           <ol>
-            {earlier.map((segment) => (
-              <li key={segment.id} className={speaker.speakingId === segment.id ? "speaking" : ""}>
-                <div>
-                  <p>{segment.translatedText}</p>
-                  <small>{segment.sourceText}</small>
-                </div>
-                <button
-                  type="button"
-                  data-testid="replay"
-                  onClick={() => {
-                    unlockAudioSync();
-                    speaker.replay(toLine(segment));
-                  }}
-                >
-                  Replay
-                </button>
-              </li>
-            ))}
+            {earlier.map((segment) => {
+              const line = caption(segment);
+              return (
+                <li key={segment.id} className={speaker.speakingId === segment.id ? "speaking" : ""}>
+                  <div>
+                    <p>{line.text}</p>
+                    <small>{segment.sourceText}</small>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="replay"
+                    onClick={() => {
+                      unlockAudioSync();
+                      speaker.replay(line.line);
+                    }}
+                  >
+                    Replay
+                  </button>
+                </li>
+              );
+            })}
           </ol>
         </section>
       ) : null}
 
-      {current && speaker.unlocked ? (
+      {current && currentCaption && speaker.unlocked ? (
         <button
           type="button"
           className="btn ghost replay-current"
           data-testid="replay"
           onClick={() => {
             unlockAudioSync();
-            speaker.replay(toLine(current));
+            speaker.replay(currentCaption.line);
           }}
         >
           {speaker.speakingId === current.id ? "Playing" : "Replay this line"}
         </button>
       ) : null}
 
+      {hearError ? <p className="hint">{hearError}</p> : null}
       {speaker.playbackError ? (
         <p className="hint" data-testid="audio-note">
           {speaker.playbackError}

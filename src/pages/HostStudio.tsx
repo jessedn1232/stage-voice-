@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { langLabel, type LangCode } from "@shared/languages";
+import { languageOptionLabel, type LangCode } from "@shared/languages";
 import { demoPhrase } from "@shared/phrasebook";
 import { normalizeRoomCode } from "@shared/rooms";
 import type { WireSegment } from "@shared/wire";
@@ -286,6 +286,7 @@ export function HostStudio() {
             void updateLanguages(source, target);
           }}
         />
+        <p className="pair-note">Audience default. Each listener can switch to any of the six languages on their phone.</p>
 
         <div className="mic-box">
           <div className="mic-head">
@@ -399,7 +400,7 @@ export function HostStudio() {
         <header className="feed-head">
           <h2>Live transcript</h2>
           <p>
-            {langLabel(sourceLang)} → {langLabel(targetLang)}
+            {languageOptionLabel(sourceLang)} → {languageOptionLabel(targetLang)}
           </p>
         </header>
         {lines.length === 0 ? (

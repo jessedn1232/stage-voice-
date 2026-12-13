@@ -21,6 +21,16 @@ describe("translation", () => {
     for (const lang of LANGS) expect(counts[lang.code]).toBe(PHRASES.length);
   });
 
+  it("preserves Vital Health glossary terms in every language pair", () => {
+    const terms = ["Vital Health", "VitalHealth Global", "Vital Sense", "Elite Pack", "Diamond"];
+    for (const source of LANGS) {
+      for (const term of terms) expect(demoPhrase(source.code)).toContain(term);
+      for (const target of LANGS) {
+        expect(lookupPhrase(demoPhrase(source.code), source.code, target.code)).toBe(demoPhrase(target.code));
+      }
+    }
+  });
+
   it("uses the phrasebook without a key and refuses free speech", async () => {
     const known = await translateText({
       text: demoPhrase("en"),

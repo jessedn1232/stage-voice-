@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { LANGS } from "../shared/languages";
 import { translateFreeChain } from "../server/freeTranslate";
-import { FREE_VOICES, freeVoicesCoverEveryLanguage, synthesizeFree } from "../server/freeVoice";
+import { FREE_VOICES, freeVoicesCoverEveryLanguage, googleSpeak, googleTtsLang, synthesizeFree } from "../server/freeVoice";
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -39,14 +39,63 @@ describe("free translation chain", () => {
     }) as typeof fetch);
     expect(recovered).toEqual({ text: "Bonjour Vital Health.", engine: "mymemory" });
   });
+
+  it("asks Google, then MyMemory, for every pair among the six languages", async () => {
+    for (const source of LANGS) {
+      for (const target of LANGS) {
+        if (source.code === target.code) continue;
+        const google = (async (input: Parameters<typeof fetch>[0]) => {
+          const url = String(input);
+          expect(url).toContain(`sl=${source.code}`);
+          expect(url).toContain(`tl=${target.code}`);
+          return jsonResponse([[["translated", "source"]]]);
+        }) as typeof fetch;
+        await expect(translateFreeChain("Hello Vital Health.", source.code, target.code, google)).resolves.toEqual({
+          text: "translated",
+          engine: "google",
+        });
+
+        const memory = (async (input: Parameters<typeof fetch>[0]) => {
+          const url = String(input);
+          if (url.includes("googleapis")) return new Response("no", { status: 503 });
+          expect(url).toContain(`langpair=${source.code}|${target.code}`);
+          return jsonResponse({ responseData: { translatedText: `${target.code} line` } });
+        }) as typeof fetch;
+        await expect(translateFreeChain("Hello Vital Health.", source.code, target.code, memory)).resolves.toEqual({
+          text: `${target.code} line`,
+          engine: "mymemory",
+        });
+      }
+    }
+  });
 });
 
 describe("free neural voice", () => {
   it("has a neural voice for every supported language", () => {
     expect(freeVoicesCoverEveryLanguage()).toBe(true);
     for (const lang of LANGS) expect(FREE_VOICES[lang.code]).toMatch(/Neural$/);
-    expect(FREE_VOICES.hu).toBe("hu-HU-NoemiNeural");
-    expect(FREE_VOICES.en).toBe("en-US-AriaNeural");
+    expect(FREE_VOICES).toEqual({
+      en: "en-US-AriaNeural",
+      hu: "hu-HU-NoemiNeural",
+      fr: "fr-FR-DeniseNeural",
+      es: "es-ES-ElviraNeural",
+      de: "de-DE-KatjaNeural",
+      ro: "ro-RO-AlinaNeural",
+    });
+    for (const lang of LANGS) expect(googleTtsLang(lang.code)).toBe(lang.code);
+  });
+
+  it("requests Google speech with the matching language code", async () => {
+    for (const lang of LANGS) {
+      let called = "";
+      const fetchImpl = (async (input: Parameters<typeof fetch>[0]) => {
+        called = String(input);
+        return new Response(new Uint8Array(80));
+      }) as typeof fetch;
+      const audio = await googleSpeak("Hello Vital Health.", lang.code, fetchImpl);
+      expect(called).toContain(`tl=${googleTtsLang(lang.code)}`);
+      expect(audio.length).toBeGreaterThanOrEqual(64);
+    }
   });
 
   it("uses Edge audio, then Google audio, and throws when both fail", async () => {
