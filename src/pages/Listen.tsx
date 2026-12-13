@@ -182,8 +182,8 @@ export function ListenPage() {
             maxLength={6}
             autoCapitalize="characters"
           />
-          <button className="btn amber" type="submit">
-            Listen
+          <button className="btn primary" type="submit">
+            Listen <span className="arrow" aria-hidden="true">→</span>
           </button>
         </form>
       </section>
@@ -196,7 +196,7 @@ export function ListenPage() {
         <h1>This room is not active</h1>
         <p className="lede">Check the code on the slide and try again.</p>
         <button type="button" className="btn ghost" onClick={() => navigate("/listen")}>
-          Enter another code
+          Enter Another Code
         </button>
       </section>
     );
@@ -254,11 +254,11 @@ export function ListenPage() {
 
       {!unlocked ? (
         <div className="unlock">
-          <button type="button" className="btn amber xl block" data-testid="listen-start" onClick={() => arm(false)}>
-            Tap to Start Headphone Audio
+          <button type="button" className="btn primary xl block" data-testid="listen-start" onClick={() => arm(false)}>
+            Tap to Start Headphone Audio <span className="arrow" aria-hidden="true">→</span>
           </button>
           <button type="button" className="textish" data-testid="captions-only" onClick={() => arm(true)}>
-            Captions only
+            Captions Only
           </button>
         </div>
       ) : (
@@ -304,7 +304,7 @@ export function ListenPage() {
             speaker.replay(currentCaption.line);
           }}
         >
-          {speaker.speakingId === current.id ? "Playing" : "Replay this line"}
+          {speaker.speakingId === current.id ? "Playing" : "Replay This Line"}
         </button>
       ) : null}
 

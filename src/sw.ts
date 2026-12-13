@@ -1,6 +1,6 @@
 import { classifyFetch, type FetchClass } from "../shared/swPolicy";
 
-const CACHE = "vital-voice-v1";
+const CACHE = "vital-voice-v2";
 
 interface WaitUntilEvent {
   waitUntil: (promise: Promise<unknown>) => void;

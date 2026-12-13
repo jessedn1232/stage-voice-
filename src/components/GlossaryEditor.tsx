@@ -48,7 +48,7 @@ export function GlossaryEditor({
         </button>
       </form>
       <button type="button" className="textish" onClick={() => onChange([...DEFAULT_GLOSSARY])}>
-        Reset Vital Health terms
+        Reset Vital Health Terms
       </button>
     </section>
   );

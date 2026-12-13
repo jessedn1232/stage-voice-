@@ -6,6 +6,7 @@ import {
   isIosSafari,
   isStandaloneMode,
 } from "../lib/installTarget";
+import { Mark } from "./Mark";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -91,14 +92,14 @@ export function InstallPrompt() {
 
   return (
     <aside className="install-banner" data-testid="install-banner">
-      <span className="mark" aria-hidden />
+      <Mark />
       <p className="install-copy">
         <strong>Install Vital Voice</strong>
         <span>Keep live translation one tap from your home screen.</span>
       </p>
       <button
         type="button"
-        className="btn amber"
+        className="btn green"
         data-testid="install-action"
         aria-expanded={offer === "ios" ? guide : undefined}
         aria-controls={offer === "ios" && guide ? "install-guide" : undefined}

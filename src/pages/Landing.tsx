@@ -42,14 +42,20 @@ export function Landing() {
         English, Hungarian, French, Spanish, German, and Romanian. Start a room, put the QR on the projector or in a Zoom share, and every phone plays the language that listener picked.
         The same translator sits on one device when the conversation is face to face.
       </p>
+      <ul className="trust">
+        <li>Six languages</li>
+        <li>Live captions</li>
+        <li>Headphone audio</li>
+        <li>Face to face</li>
+      </ul>
 
       <div className="mode-grid">
         <article className="mode mode-hero">
           <p className="mode-kicker">Primary</p>
           <h2>Live Event Host</h2>
           <p>One click opens a room code, a join link, and a scannable QR code for the audience.</p>
-          <button type="button" className="btn amber xl" data-testid="start-session" disabled={busy} onClick={() => void startSession()}>
-            {busy ? "Opening the room…" : "Start live session"}
+          <button type="button" className="btn primary xl" data-testid="start-session" disabled={busy} onClick={() => void startSession()}>
+            {busy ? "Opening the Room…" : <>Start Live Session <span className="arrow" aria-hidden="true">→</span></>}
           </button>
         </article>
 
@@ -87,7 +93,7 @@ export function Landing() {
           <h2>1-on-1 Interpreter</h2>
           <p>One phone between two people. Tap the mic, flip direction, read or hear the line.</p>
           <button type="button" className="btn ghost" data-testid="mode-interpret" onClick={() => navigate("/interpret")}>
-            Open interpreter
+            Open Interpreter
           </button>
         </article>
       </div>

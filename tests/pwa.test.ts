@@ -38,8 +38,8 @@ describe("installable web app", () => {
     expect(manifest.short_name).toBe("Vital Voice");
     expect(manifest.display).toBe("standalone");
     expect(manifest.start_url).toBe("/");
-    expect(manifest.background_color).toBe("#0c0e12");
-    expect(manifest.theme_color).toBe("#0c0e12");
+    expect(manifest.background_color).toBe("#07130d");
+    expect(manifest.theme_color).toBe("#07130d");
     expect(manifest.icons).toEqual([
       { src: "/icons/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
       { src: "/icons/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
@@ -60,19 +60,29 @@ describe("installable web app", () => {
     expect(apple).toMatchObject({ width: 180, height: 180, colorType: 2 });
     const favicon = readPng(path.join(root, "favicon-32.png"));
     expect(favicon).toMatchObject({ width: 32, height: 32, colorType: 2 });
-    expect(readFileSync(path.join(root, "favicon.svg"), "utf8")).toContain("#e7a33c");
+    expect(readFileSync(path.join(root, "favicon.svg"), "utf8")).toContain("#6db644");
+    expect(readFileSync(path.join(root, "favicon.svg"), "utf8")).toContain("#07130d");
   });
 
   it("advertises the iOS standalone tags from index.html", () => {
     const html = readFileSync(path.resolve("index.html"), "utf8");
     expect(html).toContain('href="/manifest.webmanifest"');
     expect(html).toContain("viewport-fit=cover");
-    expect(html).toContain('name="theme-color" content="#0c0e12"');
+    expect(html).toContain('name="theme-color" content="#07130d"');
     expect(html).toContain('name="apple-mobile-web-app-capable" content="yes"');
     expect(html).toContain('name="apple-mobile-web-app-status-bar-style" content="black-translucent"');
     expect(html).toContain('name="apple-mobile-web-app-title" content="Vital Voice"');
     expect(html).toContain('rel="apple-touch-icon" href="/apple-touch-icon.png"');
     expect(html).toContain("<title>Vital Voice</title>");
+    const shell = readFileSync(path.resolve("src/components/Shell.tsx"), "utf8");
+    const readme = readFileSync(path.resolve("README.md"), "utf8");
+    const stage = readFileSync(path.resolve("src/pages/HostStudio.tsx"), "utf8");
+    for (const source of [html, shell, readme, stage]) {
+      expect(source).not.toMatch(/StageVoice|Stage Voice/);
+    }
+    expect(shell).toContain("Vital Voice");
+    expect(stage).toContain("Vital");
+    expect(readme.startsWith("# Vital Voice")).toBe(true);
   });
 
   it("pads the shell and the stage QR for the iPhone safe area", () => {

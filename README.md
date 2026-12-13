@@ -1,4 +1,4 @@
-# StageVoice
+# Vital Voice
 
 Live-event voice translation for an English-speaking presenter and a headphone-wearing audience, plus a one-phone interpreter for a face-to-face conversation.
 
@@ -8,7 +8,7 @@ English → Hungarian is the default pair. French, Spanish, German, and Romanian
 
 - **Live Event Host** — one click creates a room code, a join link, and a QR code. **Show QR on stage** fills the screen for a projector or a Zoom share. Speech is segmented phrase by phrase. Listeners get the translation together.
 - **Join with Headphones** — open `/listen/<roomCode>` on a phone. Pick English, Hungarian, French, Spanish, German, or Romanian. **Tap to Start Headphone Audio** unlocks mobile playback. Lines play in that language, in order, with speed from 0.9× to 1.25×, an **AI Voice ON / Captions only** toggle, and replay.
-- **1-on-1 Interpreter** — tap the amber mic, read the translation on a large card, flip direction, and optionally hear it. Same glossary and voice pipeline as the room.
+- **1-on-1 Interpreter** — tap the mic, read the translation on a large card, flip direction, and optionally hear it. Same glossary and voice pipeline as the room.
 
 ## Run it
 
@@ -39,7 +39,7 @@ Restart the server. With a key, the badge in the header switches from **Free Liv
 
 ## Free Live AI Voice
 
-With no keys, StageVoice still translates arbitrary speech and speaks it:
+With no keys, Vital Voice still translates arbitrary speech and speaks it:
 
 - The host and the 1-on-1 interpreter use the browser speech recognizer (Chrome, Edge, or Safari). Words show on screen as they are heard. Typed lines and **Send Demo Phrase** do not need a microphone.
 - Translation calls Google Translate, then MyMemory if Google is unreachable, and uses the built-in phrasebook only when the server has no network. Glossary terms such as Vital Health stay spelled as written.
