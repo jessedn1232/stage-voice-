@@ -13,7 +13,9 @@ import { useHealth } from "../hooks/useHealth";
 import { useRoom } from "../hooks/useRoom";
 import { loadGlossary, saveGlossary } from "../lib/glossaryStore";
 import { Mark } from "../components/Mark";
+import { ShareButton } from "../components/ShareButton";
 import { joinUrl, qrDataUrl } from "../lib/qr";
+import { roomShare } from "../lib/share";
 import { unlockAudioSync } from "../lib/speaker";
 
 interface CreatedRoom {
@@ -267,7 +269,10 @@ export function HostStudio() {
             <span className={connected ? "dot on" : "dot"} />
             {status === "live" ? "Live" : status === "reconnecting" ? "Reconnecting" : "Connecting"}
           </p>
-          {qr ? <img className="qr" data-testid="qr-image" src={qr} alt={`QR code to join room ${code}`} /> : <div className="qr skeleton" />}
+          <div className="qr-share">
+            {qr ? <img className="qr" data-testid="qr-image" src={qr} alt={`QR code to join room ${code}`} /> : <div className="qr skeleton" />}
+            <ShareButton label="Share join link" testId="share-join" payload={() => roomShare(window.location.origin, code)} />
+          </div>
           <p className="join-link">{link}</p>
           <div className="row">
             <button type="button" className="btn ghost" onClick={() => void copyLink()}>

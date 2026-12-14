@@ -7,11 +7,13 @@ import type { VoiceEngine } from "@shared/engines";
 import type { WireSegment } from "@shared/wire";
 import { api } from "../api";
 import { HearLanguage } from "../components/HearLanguage";
+import { ShareButton } from "../components/ShareButton";
 import { VoiceControls } from "../components/VoiceControls";
 import { VolumeControl } from "../components/VolumeControl";
 import { useRoom } from "../hooks/useRoom";
 import { useSpeaker } from "../hooks/useSpeaker";
 import { volumeSliderAvailable } from "../lib/playbackLevel";
+import { roomShare } from "../lib/share";
 import { unlockAudioSync, type SpokenLine } from "../lib/speaker";
 
 const HEAR_KEY = "stagevoice.hear";
@@ -235,9 +237,18 @@ export function ListenPage() {
   return (
     <div className="listen">
       <div className="listen-meta">
-        <p>
-          Room <strong data-testid="room-code">{code}</strong>
-        </p>
+        <div className="listen-room">
+          <p>
+            Room <strong data-testid="room-code">{code}</strong>
+          </p>
+          <ShareButton
+            iconOnly
+            variant="ghost"
+            label="Share join link"
+            testId="share-room"
+            payload={() => roomShare(window.location.origin, code)}
+          />
+        </div>
         <p>
           {room ? `${langLabel(room.sourceLang)} → ${langLabel(hearLang)}` : status === "reconnecting" ? "Reconnecting" : "Connecting"}
           <span className={connected ? "dot on" : "dot"} />
