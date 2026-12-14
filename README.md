@@ -74,3 +74,24 @@ npm run build
 Room creation, listener count, ordered broadcast, glossary protection, phrase segmentation, voice-activity cuts, the offline demo translation, and the neural path (with injected providers, no network) are covered.
 
 Rooms, transcripts, and audience questions live in memory for 12 hours on one process. They disappear when the room ends or the process restarts. Run a single instance for an event. The host can pause the broadcast, mute the microphone, and see how many listeners are on each language.
+
+## Listener capacity
+
+`scripts/loadtest.ts` opens one room and connects N headphone listeners spread across all 16 languages. Each listener follows the page: WebSocket join, a `hear` message for their language, then for every spoken line either plays the room clip or calls `POST /api/hear` with the female voice, then downloads the audio. The host sends a host secret and a line about every 4 seconds. The next line waits if the previous one is still being delivered.
+
+Translation and voice for a line are shared per language and voice. Listeners who picked the room language and the default female voice share the broadcast clip. Everyone else shares one `/api/hear` result. The local run stubs Google Translate and Edge TTS (`VITAL_VOICE_MOCK=1`) and counts those calls. It also keeps the server near the Render free-tier shape: 10% of one CPU core, and the run stops if RSS crosses 512 MB.
+
+```bash
+npm run loadtest
+npm run loadtest -- --steps 10,25 --lines 2
+```
+
+Mock timing defaults to 300 ms for translation, 700 ms for voice, and a 32 KB audio clip. Override with `VITAL_VOICE_MOCK_TRANSLATE_MS`, `VITAL_VOICE_MOCK_TTS_MS`, and `VITAL_VOICE_MOCK_AUDIO_BYTES`.
+
+The production check is capped at 50 listeners and 5 spoken lines so it does not hammer Google or Edge:
+
+```bash
+npm run loadtest:live
+```
+
+That wakes https://vital-voice.onrender.com, then runs 10 listeners (2 lines), 25 (2 lines), and 50 (1 line). Do not raise those caps. `--lines` on a live run is the total number of spoken lines, still capped at 5. `--steps 50 --lines 1` sends one line to 50 listeners.

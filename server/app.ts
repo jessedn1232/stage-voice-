@@ -17,6 +17,7 @@ import { parseByteRange } from "./audioRange";
 import { elevenSpeak } from "./elevenlabs";
 import { translateFreeChain } from "./freeTranslate";
 import { edgeVoice, synthesizeFree } from "./freeVoice";
+import { createMockProviders, mockProvidersEnabled } from "./mockProviders";
 import { openaiComplete, openaiSpeak, openaiTranscribe } from "./openai";
 import { createSpeechCache } from "./speechCache";
 
@@ -112,6 +113,12 @@ export function createApp(deps: AppDeps = {}) {
   const env = deps.env ?? process.env;
   const store = deps.store ?? createRoomStore();
   const engines: EngineSelection = enginesFromEnv(env);
+  const mockProviders = mockProvidersEnabled(env) ? createMockProviders(env) : null;
+  const translateFreeImpl = deps.translateFree ?? mockProviders?.translate ?? translateFreeChain;
+  const freeSpeakImpl =
+    deps.freeSpeak ??
+    mockProviders?.speak ??
+    ((value: string, language: LangCode, name?: string) => synthesizeFree(value, language, { voice: name }));
   let voiceDegraded = false;
 
   function publicEngines(): EngineSelection {
@@ -205,11 +212,7 @@ export function createApp(deps: AppDeps = {}) {
         return { engine: "elevenlabs", audio: bytes, contentType: "audio/mpeg" };
       }
       if (deps.freeProviders !== false) {
-        const spoken = await (deps.freeSpeak ?? ((value, language, name) => synthesizeFree(value, language, { voice: name })))(
-          text,
-          lang,
-          edgeVoice(lang, gender),
-        );
+        const spoken = await freeSpeakImpl(text, lang, edgeVoice(lang, gender));
         voiceDegraded = false;
         return { engine: spoken.engine, audio: spoken.audio, contentType: "audio/mpeg" };
       }
@@ -235,7 +238,7 @@ export function createApp(deps: AppDeps = {}) {
       glossary,
       mode: neural ? "openai" : free ? "free" : "offline",
       complete: neural ? (deps.complete ?? ((system, user) => openaiComplete(env, system, user))) : undefined,
-      freeTranslate: free ? (deps.translateFree ?? translateFreeChain) : undefined,
+      freeTranslate: free ? translateFreeImpl : undefined,
     });
   }
 
@@ -300,6 +303,12 @@ export function createApp(deps: AppDeps = {}) {
   app.get("/api/health", (_req, res) => {
     res.json({ ok: true, ...publicEngines() });
   });
+
+  if (mockProviders) {
+    app.get("/api/mock-stats", (_req, res) => {
+      res.json({ mock: true, ...mockProviders.stats() });
+    });
+  }
 
   app.post("/api/rooms", (req, res) => {
     const body = (req.body ?? {}) as {
