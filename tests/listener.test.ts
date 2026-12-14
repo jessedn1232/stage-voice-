@@ -17,6 +17,13 @@ describe("listener language", () => {
       text: segment.translatedText,
       audioUrl: "/api/audio/room",
     });
+    expect(planListenerLine(segment, "hu", "female").action).toBe("use");
+    expect(planListenerLine(segment, "hu", "male")).toEqual({
+      action: "render",
+      text: segment.sourceText,
+      sourceLang: "en",
+      targetLang: "hu",
+    });
   });
 
   it("renders the original line when the listener picks the speaker's language", () => {

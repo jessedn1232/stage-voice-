@@ -13,8 +13,24 @@ export interface WireSegment {
   audioUrl: string | null;
 }
 
+export interface AudienceQuestion {
+  id: string;
+  text: string;
+  translatedText: string;
+  sourceLang: LangCode;
+  createdAt: number;
+  status: "open" | "answered" | "dismissed";
+}
+
+export interface LanguageCount {
+  lang: LangCode;
+  count: number;
+}
+
 export interface RoomView {
   listenerCount: number;
+  byLanguage: LanguageCount[];
+  questions: AudienceQuestion[];
   paused: boolean;
   sourceLang: LangCode;
   targetLang: LangCode;
@@ -28,15 +44,18 @@ export interface RoomView {
 export type ServerMessage =
   | ({ type: "state" } & RoomView)
   | { type: "segment"; segment: WireSegment; listenerCount: number }
-  | { type: "listeners"; listenerCount: number }
+  | { type: "listeners"; listenerCount: number; byLanguage: LanguageCount[] }
   | { type: "control"; paused: boolean }
-  | { type: "config"; sourceLang: LangCode; targetLang: LangCode; glossary: string[] };
+  | { type: "config"; sourceLang: LangCode; targetLang: LangCode; glossary: string[] }
+  | { type: "question"; question: AudienceQuestion };
 
 export function reduceRoom(state: RoomView | null, message: ServerMessage): RoomView | null {
   switch (message.type) {
     case "state":
       return {
         listenerCount: message.listenerCount,
+        byLanguage: message.byLanguage ?? [],
+        questions: message.questions ?? [],
         paused: message.paused,
         sourceLang: message.sourceLang,
         targetLang: message.targetLang,
@@ -58,7 +77,17 @@ export function reduceRoom(state: RoomView | null, message: ServerMessage): Room
       };
     }
     case "listeners":
-      return state ? { ...state, listenerCount: message.listenerCount } : state;
+      return state
+        ? { ...state, listenerCount: message.listenerCount, byLanguage: message.byLanguage ?? state.byLanguage }
+        : state;
+    case "question": {
+      if (!state) return state;
+      const exists = state.questions.some((question) => question.id === message.question.id);
+      const questions = exists
+        ? state.questions.map((question) => (question.id === message.question.id ? message.question : question))
+        : [...state.questions, message.question];
+      return { ...state, questions };
+    }
     case "control":
       return state ? { ...state, paused: message.paused } : state;
     case "config":

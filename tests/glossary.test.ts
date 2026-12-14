@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_GLOSSARY, normalizeGlossary, protectTerms, restoreTerms } from "../shared/glossary";
+import { DEFAULT_GLOSSARY, fixHungarianArticles, normalizeGlossary, protectTerms, restoreTerms } from "../shared/glossary";
 
 describe("glossary", () => {
   it("seeds Vital Health brand terms", () => {
@@ -49,6 +49,17 @@ describe("glossary", () => {
     expect(restored).toBe("Kérjük a Vital Health vendégeit");
     const vowel = protectTerms("Try Elite Pack", ["Elite Pack"]);
     expect(restoreTerms(`az ${vowel.tokens[0]?.token}`, vowel.tokens)).toBe("az Elite Pack");
+  });
+
+  it("uses az before a glossary term that starts with a vowel sound", () => {
+    const vowel = protectTerms("Try Elite Pack tonight", ["Elite Pack"]);
+    expect(restoreTerms(`a ${vowel.tokens[0]?.token} tonight`, vowel.tokens)).toBe("az Elite Pack tonight");
+    expect(restoreTerms(`A ${vowel.tokens[0]?.token} tonight`, vowel.tokens)).toBe("Az Elite Pack tonight");
+    expect(fixHungarianArticles("a Elite Pack")).toBe("az Elite Pack");
+    expect(fixHungarianArticles("A Elite Pack érkezik.")).toBe("Az Elite Pack érkezik.");
+    expect(fixHungarianArticles("Kérjük a alma és a könyv.")).toBe("Kérjük az alma és a könyv.");
+    expect(fixHungarianArticles("az Vital Health és az Elite Pack")).toBe("a Vital Health és az Elite Pack");
+    expect(fixHungarianArticles("Az Vital Health")).toBe("A Vital Health");
   });
 
   it("does not treat a longer word as the brand", () => {

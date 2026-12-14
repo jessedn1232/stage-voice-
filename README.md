@@ -2,12 +2,13 @@
 
 Live-event voice translation for an English-speaking presenter and a headphone-wearing audience, plus a one-phone interpreter for a face-to-face conversation.
 
-English → Hungarian is the default pair. French, Spanish, German, and Romanian sit in the same selectors, any pair can be flipped, and each listener can choose the language they hear.
+English → Hungarian is the default pair. Sixteen languages sit in the same selectors — French, Spanish, German, Romanian, Italian, Brazilian Portuguese, Polish, Ukrainian, Mandarin, Russian, Japanese, Korean, Arabic, and Vietnamese — any pair can be flipped, and each listener can choose the language they hear. Arabic captions run right to left.
 
 ## Modes
 
 - **Live Event Host** — one click creates a room code, a join link, and a QR code. **Show QR on stage** fills the screen for a projector or a Zoom share. Speech is segmented phrase by phrase. Listeners get the translation together.
-- **Join with Headphones** — open `/listen/<roomCode>` on a phone. Pick English, Hungarian, French, Spanish, German, or Romanian. **Tap to Start Headphone Audio** unlocks mobile playback. Lines play in that language, in order, with speed from 0.9× to 1.25×, an **AI Voice ON / Captions only** toggle, and replay.
+- **Join with Headphones** — open `/listen/<roomCode>` on a phone. Search the language list and pick a female or male voice. **Tap to Start Headphone Audio** unlocks mobile playback. Lines play in that language, in order, with speed from 0.9× to 1.25×, an **AI Voice ON / Captions only** toggle, and replay. Listeners can ask a question and download the transcript.
+- **Permanent room** — the host can name a room, such as `vital-team`, so the same link and QR work every meeting. Listeners who arrive first see “Waiting for the host to start” and connect when the room opens. A host secret kept in the browser lets the same host reclaim that name.
 - **1-on-1 Interpreter** — tap the mic, read the translation on a large card, flip direction, and optionally hear it. Same glossary and voice pipeline as the room.
 
 ## Run it
@@ -47,7 +48,7 @@ With no keys, Vital Voice still translates arbitrary speech and speaks it:
 
 - The host and the 1-on-1 interpreter use the browser speech recognizer (Chrome, Edge, or Safari). Words show on screen as they are heard. Typed lines and **Send Demo Phrase** do not need a microphone.
 - Translation calls Google Translate, then MyMemory if Google is unreachable, and uses the built-in phrasebook only when the server has no network. Glossary terms such as Vital Health stay spelled as written.
-- Listeners hear a free neural voice (Microsoft Edge neural TTS, with Google Translate speech if that fails), served as audio from the server. If both are unreachable, the phone uses `SpeechSynthesis`. Voices and recognition locales cover English (`en-US`), Hungarian (`hu-HU`), French (`fr-FR`), Spanish (`es-ES`), German (`de-DE`), and Romanian (`ro-RO`).
+- Listeners hear a free neural voice (Microsoft Edge neural TTS, with Google Translate speech if that fails), served as audio from the server. If both are unreachable, the phone uses `SpeechSynthesis`. Each language has a female and a male Edge voice. Translations and speech audio are cached per line, language, and voice so a full room shares one call. Recognition locales cover `en-US`, `hu-HU`, `fr-FR`, `es-ES`, `de-DE`, `ro-RO`, `it-IT`, `pt-BR`, `pl-PL`, `uk-UA`, `zh-CN`, `ru-RU`, `ja-JP`, `ko-KR`, `ar-SA`, and `vi-VN`.
 
 On iPhone, the hardware silent switch can mute browser speech. Neural audio plays through the normal audio element and is the reliable headphone path. The first tap is required either way. The badge reads **Browser Fallback** only after server speech synthesis has failed.
 
@@ -72,4 +73,4 @@ npm run build
 
 Room creation, listener count, ordered broadcast, glossary protection, phrase segmentation, voice-activity cuts, the offline demo translation, and the neural path (with injected providers, no network) are covered.
 
-Rooms live in memory for 12 hours on one process. Run a single instance for an event.
+Rooms, transcripts, and audience questions live in memory for 12 hours on one process. They disappear when the room ends or the process restarts. Run a single instance for an event. The host can pause the broadcast, mute the microphone, and see how many listeners are on each language.
