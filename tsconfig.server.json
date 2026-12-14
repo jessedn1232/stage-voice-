@@ -4,6 +4,6 @@
     "lib": ["ES2022"],
     "types": ["node"]
   },
-  "include": ["server", "shared", "tests"],
+  "include": ["server", "shared", "tests", "scripts"],
   "exclude": ["tests/hearControls.test.ts", "tests/speakerLevel.test.ts"]
 }

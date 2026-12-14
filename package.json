@@ -8,7 +8,9 @@
     "start": "tsx server/index.ts",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.app.json --noEmit && tsc -p tsconfig.server.json --noEmit",
-    "check": "npm run typecheck && npm test && npm run build"
+    "check": "npm run typecheck && npm test && npm run build",
+    "loadtest": "tsx scripts/loadtest.ts",
+    "loadtest:live": "tsx scripts/loadtest.ts --live"
   },
   "engines": {
     "node": ">=20"

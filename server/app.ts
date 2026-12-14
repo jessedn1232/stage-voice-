@@ -15,6 +15,7 @@ import { parseByteRange } from "./audioRange";
 import { elevenSpeak } from "./elevenlabs";
 import { translateFreeChain } from "./freeTranslate";
 import { synthesizeFree } from "./freeVoice";
+import { createMockProviders, mockProvidersEnabled } from "./mockProviders";
 import { openaiComplete, openaiSpeak, openaiTranscribe } from "./openai";
 
 export interface Synthesis {
@@ -83,6 +84,9 @@ export function createApp(deps: AppDeps = {}) {
   const env = deps.env ?? process.env;
   const store = deps.store ?? createRoomStore();
   const engines: EngineSelection = enginesFromEnv(env);
+  const mockProviders = mockProvidersEnabled(env) ? createMockProviders(env) : null;
+  const translateFreeImpl = deps.translateFree ?? mockProviders?.translate ?? translateFreeChain;
+  const freeSpeakImpl = deps.freeSpeak ?? mockProviders?.speak ?? synthesizeFree;
   let voiceDegraded = false;
 
   function publicEngines(): EngineSelection {
@@ -95,6 +99,8 @@ export function createApp(deps: AppDeps = {}) {
   const clients = new Set<Client>();
   const audio = new Map<string, AudioFile>();
   const audioOrder: string[] = [];
+  // One translation and one voice clip per language per line, shared by every listener
+  // who asked for that language. The room broadcast is a separate clip for targetLang.
   const heardCache = new Map<string, HeardPayload>();
   const heardInflight = new Map<string, Promise<HeardPayload>>();
 
@@ -171,7 +177,7 @@ export function createApp(deps: AppDeps = {}) {
         return { engine: "elevenlabs", audio: bytes, contentType: "audio/mpeg" };
       }
       if (deps.freeProviders !== false) {
-        const spoken = await (deps.freeSpeak ?? synthesizeFree)(text, lang);
+        const spoken = await freeSpeakImpl(text, lang);
         voiceDegraded = false;
         return { engine: spoken.engine, audio: spoken.audio, contentType: "audio/mpeg" };
       }
@@ -197,7 +203,7 @@ export function createApp(deps: AppDeps = {}) {
       glossary,
       mode: neural ? "openai" : free ? "free" : "offline",
       complete: neural ? (deps.complete ?? ((system, user) => openaiComplete(env, system, user))) : undefined,
-      freeTranslate: free ? (deps.translateFree ?? translateFreeChain) : undefined,
+      freeTranslate: free ? translateFreeImpl : undefined,
     });
   }
 
@@ -230,6 +236,12 @@ export function createApp(deps: AppDeps = {}) {
   app.get("/api/health", (_req, res) => {
     res.json({ ok: true, ...publicEngines() });
   });
+
+  if (mockProviders) {
+    app.get("/api/mock-stats", (_req, res) => {
+      res.json({ mock: true, ...mockProviders.stats() });
+    });
+  }
 
   app.post("/api/rooms", (req, res) => {
     const body = (req.body ?? {}) as {
