@@ -14,9 +14,11 @@ import { TranscriptDownload } from "../components/TranscriptDownload";
 import { useCapture } from "../hooks/useCapture";
 import { useHealth } from "../hooks/useHealth";
 import { useRoom } from "../hooks/useRoom";
+import { ShareButton } from "../components/ShareButton";
 import { loadGlossary, saveGlossary } from "../lib/glossaryStore";
 import { hostHeaders, hostSecret, rememberedRoomCode, startHostRoom } from "../lib/hostRoom";
 import { joinUrl, qrDataUrl } from "../lib/qr";
+import { roomShare } from "../lib/share";
 import { unlockAudioSync } from "../lib/speaker";
 
 export function HostStudio() {
@@ -338,7 +340,10 @@ export function HostStudio() {
               ? "Languages appear as people join"
               : (room?.byLanguage ?? []).map((item) => `${langNative(item.lang)} ${item.count}`).join(" · ")}
           </p>
-          {qr ? <img className="qr" data-testid="qr-image" src={qr} alt={`QR code to join room ${code}`} /> : <div className="qr skeleton" />}
+          <div className="qr-share">
+            {qr ? <img className="qr" data-testid="qr-image" src={qr} alt={`QR code to join room ${code}`} /> : <div className="qr skeleton" />}
+            <ShareButton label="Share join link" testId="share-join" payload={() => roomShare(window.location.origin, code)} />
+          </div>
           <p className="join-link">{link}</p>
           <div className="row">
             <button type="button" className="btn ghost" onClick={() => void copyLink()}>

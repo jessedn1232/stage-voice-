@@ -9,12 +9,14 @@ import type { WireSegment } from "@shared/wire";
 import { api } from "../api";
 import { AskQuestion } from "../components/AskQuestion";
 import { HearLanguage } from "../components/HearLanguage";
+import { ShareButton } from "../components/ShareButton";
 import { TranscriptDownload } from "../components/TranscriptDownload";
 import { VoiceControls } from "../components/VoiceControls";
 import { VolumeControl } from "../components/VolumeControl";
 import { useRoom } from "../hooks/useRoom";
 import { useSpeaker } from "../hooks/useSpeaker";
 import { volumeSliderAvailable } from "../lib/playbackLevel";
+import { roomShare } from "../lib/share";
 import { unlockAudioSync, type SpokenLine } from "../lib/speaker";
 
 const HEAR_KEY = "stagevoice.hear";
@@ -68,11 +70,14 @@ export function ListenPage() {
   const navigate = useNavigate();
   const code = params.code ? normalizeRoomCode(params.code) : null;
   const [entry, setEntry] = useState("");
-  const [phase, setPhase] = useState<"checking" | "live" | "waiting" | "missing">(code ? "checking" : "missing");
+  const custom = Boolean(code && isCustomRoomCode(code));
+  const [phase, setPhase] = useState<"checking" | "live" | "waiting" | "missing">(
+    code ? (custom ? "checking" : "live") : "missing",
+  );
   const [trackedCode, setTrackedCode] = useState(code);
   if (trackedCode !== code) {
     setTrackedCode(code);
-    setPhase(code ? "checking" : "missing");
+    setPhase(code ? (isCustomRoomCode(code) ? "checking" : "live") : "missing");
   }
   const [chosen, setChosen] = useState<LangCode | null>(storedHear);
   const [voice, setVoice] = useState<VoiceGender>(storedVoice);
@@ -98,9 +103,9 @@ export function ListenPage() {
   }, [socketLang, hearLang]);
 
   useEffect(() => {
-    if (!code || phase === "live" || phase === "missing") return;
+    if (!code || phase === "missing") return;
+    if (phase === "live" && custom) return;
     let stop = false;
-    const custom = isCustomRoomCode(code);
     async function check() {
       try {
         const response = await fetch(`/api/rooms/${encodeURIComponent(code!)}`);
@@ -115,12 +120,17 @@ export function ListenPage() {
       }
     }
     void check();
+    if (!custom) {
+      return () => {
+        stop = true;
+      };
+    }
     const timer = window.setInterval(() => void check(), 2000);
     return () => {
       stop = true;
       window.clearInterval(timer);
     };
-  }, [code, phase]);
+  }, [code, phase, custom]);
 
   useEffect(() => {
     const current = roomRef.current;
@@ -306,9 +316,18 @@ export function ListenPage() {
   return (
     <div className="listen">
       <div className="listen-meta">
-        <p>
-          Room <strong data-testid="room-code">{code}</strong>
-        </p>
+        <div className="listen-room">
+          <p>
+            Room <strong data-testid="room-code">{code}</strong>
+          </p>
+          <ShareButton
+            iconOnly
+            variant="ghost"
+            label="Share join link"
+            testId="share-room"
+            payload={() => roomShare(window.location.origin, code)}
+          />
+        </div>
         <p>
           {room ? `${langLabel(room.sourceLang)} → ${langLabel(hearLang)}` : status === "reconnecting" ? "Reconnecting" : "Connecting"}
           <span className={connected ? "dot on" : "dot"} />

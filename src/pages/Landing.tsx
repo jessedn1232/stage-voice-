@@ -2,8 +2,10 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { LANGS } from "@shared/languages";
 import { isRoomCode, normalizeRoomCode } from "@shared/rooms";
+import { ShareButton } from "../components/ShareButton";
 import { loadGlossary } from "../lib/glossaryStore";
 import { rememberedRoomCode, startHostRoom } from "../lib/hostRoom";
+import { appShare } from "../lib/share";
 
 export function Landing() {
   const navigate = useNavigate();
@@ -42,6 +44,10 @@ export function Landing() {
         <li>Headphone audio</li>
         <li>Face to face</li>
       </ul>
+
+      <div className="landing-share">
+        <ShareButton label="Share Vital Voice" testId="share-app" payload={() => appShare(window.location.origin)} />
+      </div>
 
       <div className="mode-grid">
         <article className="mode mode-hero">
