@@ -5,5 +5,5 @@
     "types": ["node"]
   },
   "include": ["server", "shared", "tests", "scripts"],
-  "exclude": ["tests/hearControls.test.ts", "tests/speakerLevel.test.ts"]
+  "exclude": ["tests/hearControls.test.ts", "tests/share.test.ts", "tests/speakerLevel.test.ts"]
 }

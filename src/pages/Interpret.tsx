@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { langLabel, speechTag, type LangCode } from "@shared/languages";
+import { langDir, langLabel, speechTag, type LangCode } from "@shared/languages";
 import { demoPhrase } from "@shared/phrasebook";
 import { openSpeechSession, type SpeechRecognitionLike } from "@shared/speechSession";
 import type { WireSegment } from "@shared/wire";
@@ -168,7 +168,9 @@ export function InterpretPage() {
 
       <article className="now-card interpret-card" aria-live="polite">
         <p className="now-kicker">{voicing ? "Speaking…" : busy ? "Translating" : listening ? "Listening" : "Face to face"}</p>
-        <h1 data-testid="interpret-translation">{latest?.translation ?? (interim || "Tap the mic and speak.")}</h1>
+        <h1 data-testid="interpret-translation" dir={langDir(latest?.lang ?? target)} lang={speechTag(latest?.lang ?? target)}>
+          {latest?.translation ?? (interim || "Tap the mic and speak.")}
+        </h1>
         <p className="now-source" data-testid="interpret-source">
           {interim || latest?.source || `${langLabel(source)} → ${langLabel(target)}`}
         </p>
@@ -217,7 +219,9 @@ export function InterpretPage() {
           {turns.slice(1).map((turn) => (
             <li key={turn.id}>
               <div>
-                <p>{turn.translation}</p>
+                <p dir={langDir(turn.lang)} lang={speechTag(turn.lang)}>
+                  {turn.translation}
+                </p>
                 <small>{turn.source}</small>
               </div>
               <button

@@ -1,20 +1,26 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { isLangCode, langLabel, type LangCode } from "@shared/languages";
+import { isLangCode, langDir, langLabel, speechTag, type LangCode } from "@shared/languages";
 import { planListenerLine } from "@shared/listener";
-import { normalizeRoomCode } from "@shared/rooms";
+import { isCustomRoomCode, isRoomCode, normalizeRoomCode } from "@shared/rooms";
 import type { VoiceEngine } from "@shared/engines";
+import type { VoiceGender } from "@shared/voices";
 import type { WireSegment } from "@shared/wire";
 import { api } from "../api";
+import { AskQuestion } from "../components/AskQuestion";
 import { HearLanguage } from "../components/HearLanguage";
+import { ShareButton } from "../components/ShareButton";
+import { TranscriptDownload } from "../components/TranscriptDownload";
 import { VoiceControls } from "../components/VoiceControls";
 import { VolumeControl } from "../components/VolumeControl";
 import { useRoom } from "../hooks/useRoom";
 import { useSpeaker } from "../hooks/useSpeaker";
 import { volumeSliderAvailable } from "../lib/playbackLevel";
+import { roomShare } from "../lib/share";
 import { unlockAudioSync, type SpokenLine } from "../lib/speaker";
 
 const HEAR_KEY = "stagevoice.hear";
+const VOICE_KEY = "stagevoice.voice";
 
 interface HeardPayload {
   text: string;
@@ -29,6 +35,14 @@ function storedHear(): LangCode | null {
     return isLangCode(value) ? value : null;
   } catch {
     return null;
+  }
+}
+
+function storedVoice(): VoiceGender {
+  try {
+    return localStorage.getItem(VOICE_KEY) === "male" ? "male" : "female";
+  } catch {
+    return "female";
   }
 }
 
@@ -56,12 +70,22 @@ export function ListenPage() {
   const navigate = useNavigate();
   const code = params.code ? normalizeRoomCode(params.code) : null;
   const [entry, setEntry] = useState("");
-  const [missing, setMissing] = useState(false);
+  const custom = Boolean(code && isCustomRoomCode(code));
+  const [phase, setPhase] = useState<"checking" | "live" | "waiting" | "missing">(
+    code ? (custom ? "checking" : "live") : "missing",
+  );
+  const [trackedCode, setTrackedCode] = useState(code);
+  if (trackedCode !== code) {
+    setTrackedCode(code);
+    setPhase(code ? (isCustomRoomCode(code) ? "checking" : "live") : "missing");
+  }
   const [chosen, setChosen] = useState<LangCode | null>(storedHear);
+  const [voice, setVoice] = useState<VoiceGender>(storedVoice);
+  const [socketLang, setSocketLang] = useState<LangCode | null>(storedHear);
   const [showVolume] = useState(readVolumeSlider);
   const [renderedAt, setRenderedAt] = useState(0);
   const [hearError, setHearError] = useState("");
-  const { room, connected, status } = useRoom(missing ? null : code, "listener");
+  const { room, connected, status } = useRoom(phase === "live" ? code : null, "listener", socketLang);
   const speaker = useSpeaker();
   const { unlocked, enabled, enqueue, setEnabled, unlock } = speaker;
   const hearLang = chosen ?? room?.targetLang ?? "hu";
@@ -75,17 +99,38 @@ export function ListenPage() {
   roomRef.current = room;
 
   useEffect(() => {
-    if (!code) return;
-    let cancel = false;
-    fetch(`/api/rooms/${code}`)
-      .then((response) => {
-        if (!cancel && response.status === 404) setMissing(true);
-      })
-      .catch(() => undefined);
+    if (socketLang !== hearLang) setSocketLang(hearLang);
+  }, [socketLang, hearLang]);
+
+  useEffect(() => {
+    if (!code || phase === "missing") return;
+    if (phase === "live" && custom) return;
+    let stop = false;
+    async function check() {
+      try {
+        const response = await fetch(`/api/rooms/${encodeURIComponent(code!)}`);
+        if (stop) return;
+        if (response.ok) {
+          setPhase("live");
+          return;
+        }
+        setPhase(custom ? "waiting" : "missing");
+      } catch {
+        if (!stop) setPhase(custom ? "waiting" : "missing");
+      }
+    }
+    void check();
+    if (!custom) {
+      return () => {
+        stop = true;
+      };
+    }
+    const timer = window.setInterval(() => void check(), 2000);
     return () => {
-      cancel = true;
+      stop = true;
+      window.clearInterval(timer);
     };
-  }, [code]);
+  }, [code, phase, custom]);
 
   useEffect(() => {
     const current = roomRef.current;
@@ -95,27 +140,28 @@ export function ListenPage() {
       lines.current.clear();
     }
     const lang = chosen ?? current.targetLang;
+    const keyFor = (id: string) => `${id}:${lang}:${voice}`;
     let seeded = false;
     for (const segment of current.segments) {
-      const key = `${segment.id}:${lang}`;
+      const key = keyFor(segment.id);
       if (lines.current.has(key)) continue;
-      const plan = planListenerLine(segment, lang);
+      const plan = planListenerLine(segment, lang, voice);
       if (plan.action !== "use") continue;
       lines.current.set(key, { id: segment.id, text: plan.text, lang, audioUrl: plan.audioUrl });
       seeded = true;
     }
     if (seeded) setRenderedAt((value) => value + 1);
 
-    const missingLines = current.segments.filter((segment) => !lines.current.has(`${segment.id}:${lang}`));
+    const missingLines = current.segments.filter((segment) => !lines.current.has(keyFor(segment.id)));
     if (missingLines.length === 0) return;
     const gen = ++generation.current;
     let cancel = false;
     void (async () => {
       for (const segment of [...missingLines].reverse()) {
         if (cancel || gen !== generation.current) return;
-        const plan = planListenerLine(segment, lang);
+        const plan = planListenerLine(segment, lang, voice);
         if (plan.action !== "render") continue;
-        const key = `${segment.id}:${lang}`;
+        const key = keyFor(segment.id);
         try {
           const heard = await api<HeardPayload>("/api/hear", {
             method: "POST",
@@ -125,6 +171,7 @@ export function ListenPage() {
               sourceLang: plan.sourceLang,
               targetLang: plan.targetLang,
               glossary: current.glossary,
+              voice,
             }),
           });
           if (cancel || gen !== generation.current) return;
@@ -141,7 +188,7 @@ export function ListenPage() {
     return () => {
       cancel = true;
     };
-  }, [segmentKey, glossaryKey, chosen, room?.targetLang]);
+  }, [segmentKey, glossaryKey, chosen, room?.targetLang, voice]);
 
   useEffect(() => {
     const current = roomRef.current;
@@ -149,12 +196,12 @@ export function ListenPage() {
     const lang = chosen ?? current.targetLang;
     for (const segment of current.segments) {
       if (seen.current.has(segment.id)) continue;
-      const line = lines.current.get(`${segment.id}:${lang}`);
+      const line = lines.current.get(`${segment.id}:${lang}:${voice}`);
       if (!line) break;
       seen.current.add(segment.id);
       enqueue(line);
     }
-  }, [segmentKey, unlocked, enabled, enqueue, chosen, room?.targetLang, renderedAt]);
+  }, [segmentKey, unlocked, enabled, enqueue, chosen, room?.targetLang, renderedAt, voice]);
 
   function choose(lang: LangCode) {
     setChosen(lang);
@@ -166,10 +213,24 @@ export function ListenPage() {
     }
   }
 
+  function chooseVoice(next: VoiceGender) {
+    setVoice(next);
+    try {
+      localStorage.setItem(VOICE_KEY, next);
+    } catch {
+      /* private mode */
+    }
+  }
+
   function caption(segment: WireSegment): { text: string; ready: boolean; line: SpokenLine } {
-    const cached = lines.current.get(`${segment.id}:${hearLang}`);
+    const cached = lines.current.get(`${segment.id}:${hearLang}:${voice}`);
     if (cached) return { text: cached.text, ready: true, line: cached };
-    return { text: segment.translatedText, ready: segment.targetLang === hearLang, line: toLine(segment) };
+    const sameLanguage = segment.targetLang === hearLang;
+    return {
+      text: segment.translatedText,
+      ready: sameLanguage,
+      line: sameLanguage && voice === "female" ? toLine(segment) : { ...toLine(segment), audioUrl: null },
+    };
   }
 
   if (!code) {
@@ -183,17 +244,17 @@ export function ListenPage() {
           onSubmit={(event) => {
             event.preventDefault();
             const next = normalizeRoomCode(entry);
-            if (/^[A-HJ-NP-Z2-9]{6}$/.test(next)) navigate(`/listen/${next}`);
+            if (isRoomCode(next)) navigate(`/listen/${next}`);
           }}
         >
           <input
             data-testid="join-code"
             value={entry}
-            onChange={(event) => setEntry(event.target.value.toUpperCase())}
-            placeholder="Room code"
+            onChange={(event) => setEntry(event.target.value)}
+            placeholder="Room code or vital-team"
             aria-label="Room code"
-            maxLength={6}
-            autoCapitalize="characters"
+            maxLength={32}
+            autoCapitalize="none"
           />
           <button className="btn primary" type="submit">
             Listen <span className="arrow" aria-hidden="true">→</span>
@@ -203,7 +264,27 @@ export function ListenPage() {
     );
   }
 
-  if (missing) {
+  if (phase === "waiting") {
+    return (
+      <section className="empty-studio" data-testid="waiting-for-host">
+        <p className="eyebrow">Headphones</p>
+        <h1>Waiting for the host to start</h1>
+        <p className="lede">
+          Room <strong>{code}</strong> is saved. This page connects on its own when the host opens it.
+        </p>
+      </section>
+    );
+  }
+
+  if (phase === "checking") {
+    return (
+      <section className="empty-studio">
+        <h1>Connecting…</h1>
+      </section>
+    );
+  }
+
+  if (phase === "missing") {
     return (
       <section className="empty-studio">
         <h1>This room is not active</h1>
@@ -235,9 +316,18 @@ export function ListenPage() {
   return (
     <div className="listen">
       <div className="listen-meta">
-        <p>
-          Room <strong data-testid="room-code">{code}</strong>
-        </p>
+        <div className="listen-room">
+          <p>
+            Room <strong data-testid="room-code">{code}</strong>
+          </p>
+          <ShareButton
+            iconOnly
+            variant="ghost"
+            label="Share join link"
+            testId="share-room"
+            payload={() => roomShare(window.location.origin, code)}
+          />
+        </div>
         <p>
           {room ? `${langLabel(room.sourceLang)} → ${langLabel(hearLang)}` : status === "reconnecting" ? "Reconnecting" : "Connecting"}
           <span className={connected ? "dot on" : "dot"} />
@@ -245,7 +335,14 @@ export function ListenPage() {
       </div>
 
       {room ? (
-        <HearLanguage value={hearLang} roomDefault={room.targetLang} sourceLang={room.sourceLang} onChange={choose} />
+        <HearLanguage
+          value={hearLang}
+          roomDefault={room.targetLang}
+          sourceLang={room.sourceLang}
+          onChange={choose}
+          voice={voice}
+          onVoice={chooseVoice}
+        />
       ) : null}
 
       <VolumeControl
@@ -257,12 +354,18 @@ export function ListenPage() {
       />
 
       <article className="now-card" aria-live="polite">
-        {room?.paused ? <p className="banner">The presenter paused.</p> : null}
+        {room?.paused ? (
+          <p className="banner" data-testid="broadcast-paused">
+            Paused
+          </p>
+        ) : null}
         {current && currentCaption ? (
           <>
             <p className="now-kicker">{currentCaption.ready ? "Now" : `Translating to ${langLabel(hearLang)}`}</p>
-            <h1 data-testid="current-translation">{currentCaption.text}</h1>
-            <p className="now-source" data-testid="current-source">
+            <h1 data-testid="current-translation" dir={langDir(hearLang)} lang={speechTag(hearLang)}>
+              {currentCaption.text}
+            </h1>
+            <p className="now-source" data-testid="current-source" dir={langDir(current.sourceLang)} lang={speechTag(current.sourceLang)}>
               {current.sourceText}
             </p>
           </>
@@ -297,8 +400,12 @@ export function ListenPage() {
               return (
                 <li key={segment.id} className={speaker.speakingId === segment.id ? "speaking" : ""}>
                   <div>
-                    <p>{line.text}</p>
-                    <small>{segment.sourceText}</small>
+                    <p dir={langDir(hearLang)} lang={speechTag(hearLang)}>
+                      {line.text}
+                    </p>
+                    <small dir={langDir(segment.sourceLang)} lang={speechTag(segment.sourceLang)}>
+                      {segment.sourceText}
+                    </small>
                   </div>
                   <button
                     type="button"
@@ -330,6 +437,9 @@ export function ListenPage() {
           {speaker.speakingId === current.id ? "Playing" : "Replay This Line"}
         </button>
       ) : null}
+
+      {room ? <AskQuestion code={code} lang={hearLang} /> : null}
+      <TranscriptDownload code={code} />
 
       {hearError ? <p className="hint">{hearError}</p> : null}
       {speaker.playbackError ? (

@@ -16,6 +16,8 @@ const segment: WireSegment = {
 
 const state: RoomView = {
   listenerCount: 1,
+  byLanguage: [],
+  questions: [],
   paused: false,
   sourceLang: "en",
   targetLang: "hu",
@@ -43,5 +45,39 @@ describe("room updates", () => {
     });
     expect(flipped?.sourceLang).toBe("hu");
     expect(flipped?.glossary).toEqual(["Diamond"]);
+    const counted = reduceRoom(flipped, {
+      type: "listeners",
+      listenerCount: 3,
+      byLanguage: [{ lang: "hu", count: 2 }, { lang: "ar", count: 1 }],
+    });
+    expect(counted?.listenerCount).toBe(3);
+    expect(counted?.byLanguage).toEqual([
+      { lang: "hu", count: 2 },
+      { lang: "ar", count: 1 },
+    ]);
+    const asked = reduceRoom(counted, {
+      type: "question",
+      question: {
+        id: "q1",
+        text: "Bonjour",
+        translatedText: "Hello",
+        sourceLang: "fr",
+        createdAt: 5,
+        status: "open",
+      },
+    });
+    expect(asked?.questions).toHaveLength(1);
+    const answered = reduceRoom(asked, {
+      type: "question",
+      question: {
+        id: "q1",
+        text: "Bonjour",
+        translatedText: "Hello",
+        sourceLang: "fr",
+        createdAt: 5,
+        status: "answered",
+      },
+    });
+    expect(answered?.questions[0]?.status).toBe("answered");
   });
 });

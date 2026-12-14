@@ -1,28 +1,24 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { normalizeRoomCode } from "@shared/rooms";
-import { api } from "../api";
+import { LANGS } from "@shared/languages";
+import { isRoomCode, normalizeRoomCode } from "@shared/rooms";
+import { ShareButton } from "../components/ShareButton";
 import { loadGlossary } from "../lib/glossaryStore";
-
-interface CreatedRoom {
-  code: string;
-}
+import { rememberedRoomCode, startHostRoom } from "../lib/hostRoom";
+import { appShare } from "../lib/share";
 
 export function Landing() {
   const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState("");
+  const [roomName, setRoomName] = useState(rememberedRoomCode);
   const [error, setError] = useState("");
 
   async function startSession() {
     setBusy(true);
     setError("");
     try {
-      const room = await api<CreatedRoom>("/api/rooms", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sourceLang: "en", targetLang: "hu", glossary: loadGlossary() }),
-      });
+      const room = await startHostRoom({ code: roomName, glossary: loadGlossary() });
       navigate(`/host/${room.code}`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not start the session.");
@@ -39,21 +35,37 @@ export function Landing() {
         They hear their own.
       </h1>
       <p className="lede">
-        English, Hungarian, French, Spanish, German, and Romanian. Start a room, put the QR on the projector or in a Zoom share, and every phone plays the language that listener picked.
+        {LANGS.length} languages, including Hungarian, Arabic, and Mandarin. Start a room, put the QR on the projector or in a Zoom share, and every phone plays the language that listener picked.
         The same translator sits on one device when the conversation is face to face.
       </p>
       <ul className="trust">
-        <li>Six languages</li>
+        <li>{LANGS.length} languages</li>
         <li>Live captions</li>
         <li>Headphone audio</li>
         <li>Face to face</li>
       </ul>
+
+      <div className="landing-share">
+        <ShareButton label="Share Vital Voice" testId="share-app" payload={() => appShare(window.location.origin)} />
+      </div>
 
       <div className="mode-grid">
         <article className="mode mode-hero">
           <p className="mode-kicker">Primary</p>
           <h2>Live Event Host</h2>
           <p>One click opens a room code, a join link, and a scannable QR code for the audience.</p>
+          <label className="device">
+            <span>Permanent room name</span>
+            <input
+              data-testid="custom-room"
+              value={roomName}
+              onChange={(event) => setRoomName(event.target.value.toLowerCase())}
+              placeholder="vital-team"
+              aria-label="Permanent room name"
+              maxLength={32}
+              autoCapitalize="none"
+            />
+          </label>
           <button type="button" className="btn primary xl" data-testid="start-session" disabled={busy} onClick={() => void startSession()}>
             {busy ? "Opening the Room…" : <>Start Live Session <span className="arrow" aria-hidden="true">→</span></>}
           </button>
@@ -67,8 +79,8 @@ export function Landing() {
             onSubmit={(event) => {
               event.preventDefault();
               const next = normalizeRoomCode(code);
-              if (!/^[A-HJ-NP-Z2-9]{6}$/.test(next)) {
-                setError("Enter the 6-character room code.");
+              if (!isRoomCode(next)) {
+                setError("Enter the room code or a name like vital-team.");
                 return;
               }
               navigate(`/listen/${next}`);
@@ -77,11 +89,11 @@ export function Landing() {
             <input
               data-testid="join-code"
               value={code}
-              onChange={(event) => setCode(event.target.value.toUpperCase())}
-              placeholder="Room code"
+              onChange={(event) => setCode(event.target.value)}
+              placeholder="Room code or vital-team"
               aria-label="Room code"
-              maxLength={6}
-              autoCapitalize="characters"
+              maxLength={32}
+              autoCapitalize="none"
             />
             <button type="submit" className="btn ghost" data-testid="join-submit">
               Listen

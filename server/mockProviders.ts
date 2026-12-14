@@ -28,7 +28,7 @@ export function createMockProviders(env: NodeJS.ProcessEnv) {
     return { text: `[${source}->${target}] ${body}`, engine: "google" };
   }
 
-  async function speak(text: string, lang: LangCode): Promise<{ engine: "edge"; audio: Buffer }> {
+  async function speak(text: string, lang: LangCode, voice?: string): Promise<{ engine: "edge"; audio: Buffer }> {
     ttsCalls += 1;
     await delay(ttsMs);
     const audio = Buffer.alloc(audioBytes);
@@ -36,6 +36,7 @@ export function createMockProviders(env: NodeJS.ProcessEnv) {
     audio[1] = 0xfb;
     audio[2] = lang.charCodeAt(0);
     audio[3] = text.length & 0xff;
+    audio[4] = (voice ?? "").length & 0xff;
     return { engine: "edge", audio };
   }
 

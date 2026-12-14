@@ -6,17 +6,20 @@ import express, { type Request, type Response } from "express";
 import { WebSocketServer, type WebSocket } from "ws";
 import { createChainMap } from "../shared/chain";
 import { enginesFromEnv, type EngineSelection, type VoiceEngine } from "../shared/engines";
-import { normalizeGlossary } from "../shared/glossary";
-import { isLangCode, type LangCode } from "../shared/languages";
-import { createRoomStore, normalizeRoomCode, type RoomStore } from "../shared/rooms";
+import { isLangCode, langLabel, type LangCode } from "../shared/languages";
+import { createRoomStore, isHostSecret, normalizeRoomCode, type RoomStore } from "../shared/rooms";
+import { selectKeySentences } from "../shared/summary";
+import { formatTranscript, isTranscriptFormat } from "../shared/transcript";
 import { translateText, type FreeTranslator } from "../shared/translate";
-import type { ServerMessage, WireSegment } from "../shared/wire";
+import { isVoiceGender, type VoiceGender } from "../shared/voices";
+import type { AudienceQuestion, ServerMessage, WireSegment } from "../shared/wire";
 import { parseByteRange } from "./audioRange";
 import { elevenSpeak } from "./elevenlabs";
 import { translateFreeChain } from "./freeTranslate";
-import { synthesizeFree } from "./freeVoice";
+import { edgeVoice, synthesizeFree } from "./freeVoice";
 import { createMockProviders, mockProvidersEnabled } from "./mockProviders";
 import { openaiComplete, openaiSpeak, openaiTranscribe } from "./openai";
+import { createSpeechCache } from "./speechCache";
 
 export interface Synthesis {
   engine: VoiceEngine;
@@ -31,7 +34,7 @@ export interface AppDeps {
   freeProviders?: boolean;
   complete?: (system: string, user: string) => Promise<string>;
   translateFree?: FreeTranslator;
-  freeSpeak?: (text: string, lang: LangCode) => Promise<{ engine: "edge" | "google"; audio: Buffer }>;
+  freeSpeak?: (text: string, lang: LangCode, voice?: string) => Promise<{ engine: "edge" | "google"; audio: Buffer }>;
   synthesize?: (text: string, lang: LangCode) => Promise<Synthesis>;
   transcribe?: (audio: Buffer, mime: string, lang: LangCode) => Promise<string>;
   /** Built client directory. Defaults to ./dist when that folder contains index.html. */
@@ -76,6 +79,32 @@ function param(value: string | string[] | undefined): string {
   return value ?? "";
 }
 
+function readHostSecret(req: Request): string {
+  const header = req.headers["x-host-secret"];
+  if (typeof header === "string" && header.trim()) return header.trim();
+  if (req.body && typeof req.body === "object" && !Buffer.isBuffer(req.body)) {
+    const secret = (req.body as { hostSecret?: unknown }).hostSecret;
+    if (typeof secret === "string") return secret.trim();
+  }
+  return "";
+}
+
+async function mapPool<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let cursor = 0;
+  async function worker() {
+    while (cursor < items.length) {
+      const index = cursor;
+      cursor += 1;
+      results[index] = await fn(items[index]);
+    }
+  }
+  if (items.length === 0) return results;
+  const workers = Math.min(Math.max(limit, 1), items.length);
+  await Promise.all(Array.from({ length: workers }, () => worker()));
+  return results;
+}
+
 function send(socket: WebSocket, message: ServerMessage) {
   if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message));
 }
@@ -86,7 +115,10 @@ export function createApp(deps: AppDeps = {}) {
   const engines: EngineSelection = enginesFromEnv(env);
   const mockProviders = mockProvidersEnabled(env) ? createMockProviders(env) : null;
   const translateFreeImpl = deps.translateFree ?? mockProviders?.translate ?? translateFreeChain;
-  const freeSpeakImpl = deps.freeSpeak ?? mockProviders?.speak ?? synthesizeFree;
+  const freeSpeakImpl =
+    deps.freeSpeak ??
+    mockProviders?.speak ??
+    ((value: string, language: LangCode, name?: string) => synthesizeFree(value, language, { voice: name }));
   let voiceDegraded = false;
 
   function publicEngines(): EngineSelection {
@@ -99,10 +131,6 @@ export function createApp(deps: AppDeps = {}) {
   const clients = new Set<Client>();
   const audio = new Map<string, AudioFile>();
   const audioOrder: string[] = [];
-  // One translation and one voice clip per language per line, shared by every listener
-  // who asked for that language. The room broadcast is a separate clip for targetLang.
-  const heardCache = new Map<string, HeardPayload>();
-  const heardInflight = new Map<string, Promise<HeardPayload>>();
 
   interface HeardPayload {
     text: string;
@@ -118,6 +146,11 @@ export function createApp(deps: AppDeps = {}) {
     next();
   });
   app.use(express.json({ limit: "1mb" }));
+
+  // Keep-awake probe. No engine, room, or network work — safe to hit on a timer.
+  app.get("/healthz", (_req, res) => {
+    res.status(200).type("text/plain; charset=utf-8").send("ok");
+  });
 
   const server = createServer(app);
   const wss = new WebSocketServer({ server, path: "/ws" });
@@ -156,6 +189,8 @@ export function createApp(deps: AppDeps = {}) {
     return {
       type: "state",
       listenerCount: room.listenerCount,
+      byLanguage: room.byLanguage,
+      questions: room.questions,
       paused: room.paused,
       sourceLang: room.sourceLang,
       targetLang: room.targetLang,
@@ -165,7 +200,7 @@ export function createApp(deps: AppDeps = {}) {
     };
   }
 
-  async function synthesize(text: string, lang: LangCode): Promise<Synthesis> {
+  async function synthesize(text: string, lang: LangCode, gender: VoiceGender = "female"): Promise<Synthesis> {
     if (deps.synthesize) return deps.synthesize(text, lang);
     try {
       if (engines.voiceEngine === "openai") {
@@ -177,7 +212,7 @@ export function createApp(deps: AppDeps = {}) {
         return { engine: "elevenlabs", audio: bytes, contentType: "audio/mpeg" };
       }
       if (deps.freeProviders !== false) {
-        const spoken = await freeSpeakImpl(text, lang);
+        const spoken = await freeSpeakImpl(text, lang, edgeVoice(lang, gender));
         voiceDegraded = false;
         return { engine: spoken.engine, audio: spoken.audio, contentType: "audio/mpeg" };
       }
@@ -207,18 +242,50 @@ export function createApp(deps: AppDeps = {}) {
     });
   }
 
+  const cache = createSpeechCache({
+    async translate(text, sourceLang, targetLang, glossary) {
+      const translated = await translateLine(text, sourceLang, targetLang, glossary);
+      if (!translated.ok) {
+        const status = translated.error === "needs-neural" ? 422 : translated.error === "empty" ? 400 : 502;
+        throw Object.assign(new Error(translated.message), { status, code: translated.error });
+      }
+      return { text: translated.text, engine: translated.engine };
+    },
+    async speak(text, lang, gender) {
+      const speech = await synthesize(text, lang, gender);
+      return {
+        voiceEngine: speech.engine,
+        audioUrl: speech.audio ? saveAudio(speech.audio, speech.contentType ?? "audio/mpeg") : null,
+      };
+    },
+  });
+
+  function hostAllowed(code: string, req: Request): boolean {
+    const secret = store.hostSecret(code);
+    if (!secret) return true;
+    return readHostSecret(req) === secret;
+  }
+
+  function denyHost(res: Response) {
+    res.status(403).json({ error: "host", message: "This room is hosted by someone else." });
+  }
+
   async function speakableSegment(
     text: string,
     sourceLang: LangCode,
     targetLang: LangCode,
     glossary?: readonly string[],
   ): Promise<{ ok: true; segment: WireSegment } | { ok: false; status: number; error: string; message: string }> {
-    const translated = await translateLine(text, sourceLang, targetLang, glossary);
-    if (!translated.ok) {
-      const status = translated.error === "needs-neural" ? 422 : translated.error === "empty" ? 400 : 502;
-      return { ok: false, status, error: translated.error, message: translated.message };
+    let translated: { text: string; engine: WireSegment["translationEngine"] };
+    try {
+      translated = await cache.translate(text, sourceLang, targetLang, glossary);
+    } catch (error) {
+      const status = typeof (error as { status?: unknown }).status === "number" ? (error as { status: number }).status : 502;
+      const code = typeof (error as { code?: unknown }).code === "string" ? (error as { code: string }).code : "failed";
+      const message = error instanceof Error ? error.message : "Could not translate that line.";
+      return { ok: false, status, error: code, message };
     }
-    const speech = await synthesize(translated.text, targetLang);
+    const speech = await cache.speak(translated.text, targetLang, "female");
     const segment: WireSegment = {
       id: randomUUID(),
       sourceText: text.replace(/\s+/g, " ").trim(),
@@ -226,9 +293,9 @@ export function createApp(deps: AppDeps = {}) {
       sourceLang,
       targetLang,
       createdAt: Date.now(),
-      voiceEngine: speech.engine,
+      voiceEngine: speech.voiceEngine,
       translationEngine: translated.engine,
-      audioUrl: speech.audio ? saveAudio(speech.audio, speech.contentType ?? "audio/mpeg") : null,
+      audioUrl: speech.audioUrl,
     };
     return { ok: true, segment };
   }
@@ -248,14 +315,44 @@ export function createApp(deps: AppDeps = {}) {
       sourceLang?: unknown;
       targetLang?: unknown;
       glossary?: unknown;
+      code?: unknown;
     };
     const glossary = Array.isArray(body.glossary)
       ? body.glossary.filter((term): term is string => typeof term === "string")
       : undefined;
+    const sourceLang = isLangCode(body.sourceLang) ? body.sourceLang : "en";
+    const targetLang = isLangCode(body.targetLang) ? body.targetLang : "hu";
+    const secret = readHostSecret(req);
+    if (typeof body.code === "string" && body.code.trim()) {
+      const opened = store.openCustom({
+        code: body.code,
+        hostSecret: secret,
+        sourceLang,
+        targetLang,
+        glossary,
+      });
+      if (!opened.ok) {
+        const conflict = opened.error === "conflict";
+        res.status(conflict ? 409 : 400).json({
+          error: opened.error,
+          message: conflict
+            ? "That room is already live with another host."
+            : "Use a room name like vital-team: 3–32 letters, numbers, and hyphens.",
+        });
+        return;
+      }
+      res.status(opened.reclaimed ? 200 : 201).json({
+        ...opened.room,
+        ...publicEngines(),
+        joinPath: `/listen/${opened.room.code}`,
+      });
+      return;
+    }
     const room = store.create({
-      sourceLang: isLangCode(body.sourceLang) ? body.sourceLang : "en",
-      targetLang: isLangCode(body.targetLang) ? body.targetLang : "hu",
+      sourceLang,
+      targetLang,
       glossary,
+      hostSecret: isHostSecret(secret) ? secret : undefined,
     });
     res.status(201).json({ ...room, ...publicEngines(), joinPath: `/listen/${room.code}` });
   });
@@ -275,6 +372,10 @@ export function createApp(deps: AppDeps = {}) {
     const terms = (req.body as { terms?: unknown })?.terms;
     if (!Array.isArray(terms) || terms.some((term) => typeof term !== "string")) {
       res.status(400).json({ error: "bad-glossary", message: "Send glossary terms as a list of strings." });
+      return;
+    }
+    if (store.get(code) && !hostAllowed(code, req)) {
+      denyHost(res);
       return;
     }
     const glossary = store.setGlossary(code, terms);
@@ -305,6 +406,10 @@ export function createApp(deps: AppDeps = {}) {
       res.status(400).json({ error: "bad-language", message: "Choose two different languages." });
       return;
     }
+    if (store.get(code) && !hostAllowed(code, req)) {
+      denyHost(res);
+      return;
+    }
     if (!store.setLanguages(code, body.sourceLang, body.targetLang)) {
       res.status(404).json({ error: "not-found", message: "That room code is not active." });
       return;
@@ -322,6 +427,10 @@ export function createApp(deps: AppDeps = {}) {
   app.put("/api/rooms/:code/control", (req, res) => {
     const code = normalizeRoomCode(param(req.params.code));
     const paused = Boolean((req.body as { paused?: unknown })?.paused);
+    if (store.get(code) && !hostAllowed(code, req)) {
+      denyHost(res);
+      return;
+    }
     if (!store.setPaused(code, paused)) {
       res.status(404).json({ error: "not-found", message: "That room code is not active." });
       return;
@@ -342,6 +451,10 @@ export function createApp(deps: AppDeps = {}) {
     const room = store.get(code);
     if (!room) {
       res.status(404).json({ error: "not-found", message: "That room code is not active." });
+      return;
+    }
+    if (!hostAllowed(code, req)) {
+      denyHost(res);
       return;
     }
     if (room.paused) {
@@ -386,46 +499,16 @@ export function createApp(deps: AppDeps = {}) {
     sourceLang: LangCode,
     targetLang: LangCode,
     glossary: readonly string[] | undefined,
+    gender: VoiceGender,
   ): Promise<HeardPayload> {
-    const applied = normalizeGlossary(glossary ? [...glossary] : undefined);
-    const key = `${sourceLang}|${targetLang}|${applied.join("\u0001")}|${text}`;
-    const cached = heardCache.get(key);
-    if (cached) return cached;
-    const pending = heardInflight.get(key);
-    if (pending) return pending;
-    const job = (async () => {
-      if (sourceLang === targetLang) {
-        const speech = await synthesize(text, targetLang);
-        return {
-          text,
-          lang: targetLang,
-          audioUrl: speech.audio ? saveAudio(speech.audio, speech.contentType ?? "audio/mpeg") : null,
-          voiceEngine: speech.engine,
-        };
-      }
-      const produced = await speakableSegment(text, sourceLang, targetLang, applied);
-      if (!produced.ok) {
-        throw Object.assign(new Error(produced.message), { status: produced.status, code: produced.error });
-      }
-      return {
-        text: produced.segment.translatedText,
-        lang: targetLang,
-        audioUrl: produced.segment.audioUrl,
-        voiceEngine: produced.segment.voiceEngine,
-      };
-    })();
-    heardInflight.set(key, job);
-    try {
-      const result = await job;
-      if (heardCache.size > 80) {
-        const oldest = heardCache.keys().next().value;
-        if (oldest) heardCache.delete(oldest);
-      }
-      heardCache.set(key, result);
-      return result;
-    } finally {
-      heardInflight.delete(key);
-    }
+    const translated = await cache.translate(text, sourceLang, targetLang, glossary);
+    const speech = await cache.speak(translated.text, targetLang, gender);
+    return {
+      text: translated.text,
+      lang: targetLang,
+      audioUrl: speech.audioUrl,
+      voiceEngine: speech.voiceEngine,
+    };
   }
 
   app.post("/api/hear", async (req, res) => {
@@ -434,6 +517,7 @@ export function createApp(deps: AppDeps = {}) {
       sourceLang?: unknown;
       targetLang?: unknown;
       glossary?: unknown;
+      voice?: unknown;
     };
     if (!isLangCode(body.sourceLang) || !isLangCode(body.targetLang)) {
       res.status(400).json({ error: "bad-language", message: "Choose a supported language." });
@@ -448,7 +532,13 @@ export function createApp(deps: AppDeps = {}) {
       ? body.glossary.filter((term): term is string => typeof term === "string")
       : undefined;
     try {
-      const heard = await renderHeard(text, body.sourceLang, body.targetLang, glossary);
+      const heard = await renderHeard(
+        text,
+        body.sourceLang,
+        body.targetLang,
+        glossary,
+        isVoiceGender(body.voice) ? body.voice : "female",
+      );
       res.json(heard);
     } catch (error) {
       const status = typeof (error as { status?: unknown }).status === "number" ? (error as { status: number }).status : 502;
@@ -484,18 +574,136 @@ export function createApp(deps: AppDeps = {}) {
   });
 
   app.post("/api/tts", async (req, res) => {
-    const body = (req.body ?? {}) as { text?: unknown; lang?: unknown };
+    const body = (req.body ?? {}) as { text?: unknown; lang?: unknown; voice?: unknown };
     const lang = isLangCode(body.lang) ? body.lang : "hu";
     const text = typeof body.text === "string" ? body.text.trim() : "";
     if (!text) {
       res.status(400).json({ error: "empty", message: "Nothing to speak." });
       return;
     }
-    const speech = await synthesize(text.slice(0, 1200), lang);
+    const speech = await cache.speak(text.slice(0, 1200), lang, isVoiceGender(body.voice) ? body.voice : "female");
     res.json({
-      voiceEngine: speech.engine,
-      audioUrl: speech.audio ? saveAudio(speech.audio, speech.contentType ?? "audio/mpeg") : null,
+      voiceEngine: speech.voiceEngine,
+      audioUrl: speech.audioUrl,
     });
+  });
+
+  app.get("/api/rooms/:code/transcript", async (req, res) => {
+    const code = normalizeRoomCode(param(req.params.code));
+    const room = store.get(code);
+    const lines = store.transcript(code);
+    if (!room || !lines) {
+      res.status(404).json({ error: "not-found", message: "That room code is not active." });
+      return;
+    }
+    const langQuery = typeof req.query.lang === "string" ? req.query.lang : "original";
+    const formatQuery = typeof req.query.format === "string" ? req.query.format : "txt";
+    if (!isTranscriptFormat(formatQuery)) {
+      res.status(400).json({ error: "bad-format", message: "Choose txt, md, or srt." });
+      return;
+    }
+    const target = langQuery === "original" ? "original" : isLangCode(langQuery) ? langQuery : null;
+    if (!target) {
+      res.status(400).json({ error: "bad-language", message: "Choose a supported language." });
+      return;
+    }
+    const rendered = await mapPool(lines, 4, async (line) => {
+      if (target === "original" || target === line.lang) return { at: line.createdAt, text: line.text };
+      try {
+        const translated = await cache.translate(line.text, line.lang, target, room.glossary);
+        return { at: line.createdAt, text: translated.text };
+      } catch {
+        return { at: line.createdAt, text: line.text };
+      }
+    });
+    const summary = selectKeySentences(rendered.map((line) => line.text), 3);
+    const body = formatTranscript({
+      room: code,
+      language: target === "original" ? "Original" : langLabel(target),
+      summary,
+      lines: rendered,
+      format: formatQuery,
+    });
+    const type = formatQuery === "md" ? "text/markdown" : formatQuery === "srt" ? "application/x-subrip" : "text/plain";
+    res.setHeader("Content-Type", `${type}; charset=utf-8`);
+    res.setHeader("Content-Disposition", `attachment; filename="vital-voice-${code}-${target}.${formatQuery}"`);
+    res.status(200).send(body);
+  });
+
+  app.post("/api/rooms/:code/questions", async (req, res) => {
+    const code = normalizeRoomCode(param(req.params.code));
+    const body = (req.body ?? {}) as { text?: unknown; lang?: unknown; listenerId?: unknown };
+    const text = typeof body.text === "string" ? body.text : "";
+    const listenerId = typeof body.listenerId === "string" ? body.listenerId : "";
+    if (!isLangCode(body.lang)) {
+      res.status(400).json({ error: "bad-language", message: "Choose a supported language." });
+      return;
+    }
+    const gate = store.reserveQuestion(code, listenerId, text);
+    if (!gate.ok) {
+      const status = gate.error === "not-found" ? 404 : gate.error === "rate" ? 429 : 400;
+      const message =
+        gate.error === "rate"
+          ? "Please wait a moment before asking another question."
+          : gate.error === "length"
+            ? "Questions are limited to 280 characters."
+            : gate.error === "not-found"
+              ? "That room code is not active."
+              : "Write a question first.";
+      res.status(status).json({ error: gate.error, message });
+      return;
+    }
+    const room = store.get(code);
+    if (!room) {
+      res.status(404).json({ error: "not-found", message: "That room code is not active." });
+      return;
+    }
+    try {
+      const translated = await cache.translate(text, body.lang, room.sourceLang, room.glossary);
+      const question: AudienceQuestion = {
+        id: randomUUID(),
+        text: text.replace(/\s+/g, " ").trim(),
+        translatedText: translated.text,
+        sourceLang: body.lang,
+        createdAt: Date.now(),
+        status: "open",
+      };
+      const saved = store.pushQuestion(code, question);
+      if (!saved) {
+        res.status(404).json({ error: "not-found", message: "That room code is not active." });
+        return;
+      }
+      broadcast(code, { type: "question", question: saved });
+      res.status(201).json({ question: saved });
+    } catch (error) {
+      const status = typeof (error as { status?: unknown }).status === "number" ? (error as { status: number }).status : 502;
+      const message = error instanceof Error ? error.message : "Could not translate that question.";
+      res.status(status).json({ error: "failed", message });
+    }
+  });
+
+  app.put("/api/rooms/:code/questions/:id", (req, res) => {
+    const code = normalizeRoomCode(param(req.params.code));
+    if (!store.get(code)) {
+      res.status(404).json({ error: "not-found", message: "That room code is not active." });
+      return;
+    }
+    if (!hostAllowed(code, req)) {
+      denyHost(res);
+      return;
+    }
+    const status = (req.body as { status?: unknown })?.status;
+    if (status !== "answered" && status !== "dismissed" && status !== "open") {
+      res.status(400).json({ error: "bad-status", message: "Mark the question answered or dismissed." });
+      return;
+    }
+    const question = store.setQuestionStatus(code, param(req.params.id), status);
+    if (!question) {
+      res.status(404).json({ error: "not-found", message: "That question is not in this room." });
+      return;
+    }
+    broadcast(code, { type: "question", question });
+    res.json({ question });
   });
 
   app.get("/api/audio/:id", (req, res) => {
@@ -560,11 +768,32 @@ export function createApp(deps: AppDeps = {}) {
     if (role === "listener") store.addListener(code, client.id);
     const state = snapshot(code);
     if (state) send(socket, state);
-    broadcast(code, { type: "listeners", listenerCount: store.listenerCount(code) });
+    const publishListeners = () => {
+      const current = store.get(code);
+      broadcast(code, {
+        type: "listeners",
+        listenerCount: current?.listenerCount ?? 0,
+        byLanguage: current?.byLanguage ?? [],
+      });
+    };
+    publishListeners();
+    socket.on("message", (data) => {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(data.toString());
+      } catch {
+        return;
+      }
+      if (!parsed || typeof parsed !== "object") return;
+      const message = parsed as { type?: unknown; lang?: unknown };
+      if (message.type !== "hear" || role !== "listener" || !isLangCode(message.lang)) return;
+      if (!store.setListenerLang(code, client.id, message.lang)) return;
+      publishListeners();
+    });
     socket.on("close", () => {
       clients.delete(client);
       if (role === "listener") store.removeListener(code, client.id);
-      broadcast(code, { type: "listeners", listenerCount: store.listenerCount(code) });
+      publishListeners();
     });
     socket.on("error", () => {
       socket.close();
@@ -594,7 +823,7 @@ export function createApp(deps: AppDeps = {}) {
         next();
         return;
       }
-      if (req.path.startsWith("/api") || req.path.startsWith("/ws") || req.path.includes(".")) {
+      if (req.path.startsWith("/api") || req.path.startsWith("/ws") || req.path === "/healthz" || req.path.includes(".")) {
         next();
         return;
       }

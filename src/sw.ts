@@ -48,7 +48,7 @@ scope.addEventListener("fetch", (event) => {
     cacheMode: request.cache,
   });
   // Bypass means the browser performs the request itself. That preserves
-  // WebSocket upgrades, live /api calls, and /api/audio range responses.
+  // WebSocket upgrades, live /api calls, /healthz, and /api/audio range responses.
   if (action === "bypass") return;
   event.respondWith(networkFirst(request, action));
 });

@@ -106,6 +106,8 @@ describe("service worker request policy", () => {
 
   it("lets API, audio ranges, and WebSockets pass straight through", () => {
     expect(classifyFetch({ ...same, method: "GET", pathname: "/api/health" })).toBe("bypass");
+    expect(classifyFetch({ ...same, method: "GET", pathname: "/healthz" })).toBe("bypass");
+    expect(classifyFetch({ ...same, method: "GET", pathname: "/healthz", mode: "navigate" })).toBe("bypass");
     expect(classifyFetch({ ...same, method: "POST", pathname: "/api/rooms" })).toBe("bypass");
     expect(classifyFetch({ ...same, method: "GET", pathname: "/api/audio/abc" })).toBe("bypass");
     expect(classifyFetch({ ...same, method: "GET", pathname: "/api/audio/abc", hasRange: true })).toBe("bypass");
@@ -229,6 +231,11 @@ describe("static shell beside the live API", () => {
     const health = await fetch(`${app.base}/api/health`);
     expect(health.status).toBe(200);
     expect(health.headers.get("content-type")).toContain("application/json");
+
+    const healthz = await fetch(`${app.base}/healthz`);
+    expect(healthz.status).toBe(200);
+    expect(healthz.headers.get("content-type")).toContain("text/plain");
+    expect(await healthz.text()).toBe("ok");
 
     const missing = await fetch(`${app.base}/icons/missing.png`);
     expect(missing.status).toBe(404);

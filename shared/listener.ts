@@ -1,4 +1,5 @@
 import { langNative, type LangCode } from "./languages";
+import type { VoiceGender } from "./voices";
 
 export interface ListenerSegment {
   sourceText: string;
@@ -13,11 +14,12 @@ export type ListenerPlan =
   | { action: "render"; text: string; sourceLang: LangCode; targetLang: LangCode };
 
 /**
- * Room broadcasts one translation. A listener who picked that language plays it
- * as-is. Any other choice is rendered from the original line.
+ * Room broadcasts one translation in the default female voice. A listener who
+ * picked that language and that voice plays it as-is. Any other choice is
+ * rendered from the original line so the shared cache can speak it once.
  */
-export function planListenerLine(segment: ListenerSegment, hear: LangCode): ListenerPlan {
-  if (segment.targetLang === hear) {
+export function planListenerLine(segment: ListenerSegment, hear: LangCode, voice: VoiceGender = "female"): ListenerPlan {
+  if (segment.targetLang === hear && voice === "female") {
     return { action: "use", text: segment.translatedText, audioUrl: segment.audioUrl };
   }
   return {

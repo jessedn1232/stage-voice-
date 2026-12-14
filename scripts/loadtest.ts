@@ -2,9 +2,10 @@
  * Capacity test for one Vital Voice room.
  *
  * Each simulated listener does what the headphone page does: open the room,
- * join /ws as a listener, and on every spoken line either use the broadcast
- * clip (when they picked the room language) or POST /api/hear, then fetch the
- * audio. Listeners are spread round-robin across the six languages.
+ * join /ws as a listener, send { type: "hear", lang }, and on every spoken line
+ * either use the broadcast clip (room language, female voice) or POST /api/hear,
+ * then fetch the audio. Listeners are spread round-robin across every language.
+ * The host creates the room with a host secret and sends that secret on each line.
  *
  * Local runs start the server with VITAL_VOICE_MOCK=1 so Google Translate and
  * Edge TTS are not contacted. The free-tier shape (0.1 CPU, 512 MB RSS) is
@@ -15,6 +16,7 @@
  *   npm run loadtest -- --steps 10,25 --lines 2
  *   npm run loadtest:live
  */
+import { randomUUID } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import http from "node:http";
@@ -358,7 +360,13 @@ function startSampler(pid: number, onRss: (kb: number) => void) {
   };
 }
 
-function request(urlStr: string, method: string, body?: string, timeoutMs = 20_000): Promise<{ status: number; body: Buffer }> {
+function request(
+  urlStr: string,
+  method: string,
+  body?: string,
+  timeoutMs = 20_000,
+  extraHeaders?: Record<string, string>,
+): Promise<{ status: number; body: Buffer }> {
   const url = new URL(urlStr);
   const lib = url.protocol === "https:" ? https : http;
   const agent = url.protocol === "https:" ? httpsAgent : httpAgent;
@@ -373,6 +381,7 @@ function request(urlStr: string, method: string, body?: string, timeoutMs = 20_0
         headers: {
           "user-agent": "VitalVoiceLoadTest",
           accept: "application/json, audio/mpeg, */*",
+          ...(extraHeaders ?? {}),
           ...(payload
             ? { "content-type": "application/json", "content-length": String(payload.length) }
             : {}),
@@ -401,8 +410,13 @@ function request(urlStr: string, method: string, body?: string, timeoutMs = 20_0
   });
 }
 
-async function postJson(url: string, payload: unknown, timeoutMs = 20_000): Promise<{ status: number; json: Record<string, unknown> }> {
-  const response = await request(url, "POST", JSON.stringify(payload), timeoutMs);
+async function postJson(
+  url: string,
+  payload: unknown,
+  timeoutMs = 20_000,
+  extraHeaders?: Record<string, string>,
+): Promise<{ status: number; json: Record<string, unknown> }> {
+  const response = await request(url, "POST", JSON.stringify(payload), timeoutMs, extraHeaders);
   let json: Record<string, unknown> = {};
   try {
     json = JSON.parse(response.body.toString() || "{}") as Record<string, unknown>;
@@ -440,6 +454,7 @@ async function connectOne(base: string, code: string, lang: LangCode, openTimeou
         reject(error instanceof Error ? error : new Error("socket error"));
       });
     });
+    ws.send(JSON.stringify({ type: "hear", lang }));
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error("no state")), openTimeoutMs);
       listener.state.then(
@@ -519,7 +534,7 @@ async function playLine(
   buckets: Buckets,
   timeoutMs: number,
 ): Promise<void> {
-  const plan = planListenerLine(segment, listener.lang);
+  const plan = planListenerLine(segment, listener.lang, "female");
   let audioUrl: string | null;
   if (plan.action === "use") {
     audioUrl = plan.audioUrl;
@@ -533,6 +548,7 @@ async function playLine(
         sourceLang: plan.sourceLang,
         targetLang: plan.targetLang,
         glossary: listener.glossary,
+        voice: "female",
       },
       timeoutMs,
     );
@@ -602,6 +618,7 @@ function trackListener(
 async function runLine(
   base: string,
   code: string,
+  hostSecret: string,
   listeners: SimListener[],
   text: string,
   timeoutMs: number,
@@ -626,7 +643,9 @@ async function runLine(
   let utteranceOk = false;
   let utteranceError = "";
   try {
-    const uttered = await postJson(`${base}/api/rooms/${code}/utterance`, { text }, timeoutMs);
+    const uttered = await postJson(`${base}/api/rooms/${code}/utterance`, { text }, timeoutMs, {
+      "x-host-secret": hostSecret,
+    });
     utteranceOk = uttered.status === 200;
     if (!utteranceOk) utteranceError = `${uttered.status} ${JSON.stringify(uttered.json).slice(0, 180)}`;
   } catch (error) {
@@ -669,8 +688,7 @@ function safeRssMb(pid: number): number | null {
 
 function estimatedTranslate(lines: LineSample[]): number | null {
   if (lines.length === 0) return null;
-  // Room target is one translation. Each extra clip beyond the room clip and the
-  // source-language clip is another translation. With all six languages that is 5.
+  // The source-language clip is voice only. Every other clip is one translation.
   const clips = lines.reduce((sum, line) => sum + line.uniqueAudioUrls, 0) / lines.length;
   if (clips <= 0) return null;
   return round(Math.max(0, clips - 1), 2);
@@ -943,7 +961,13 @@ async function runStepMeasured(
 ): Promise<StepResult> {
   sampler?.resetPeak();
   const rssStart = pid ? safeRssMb(pid) : null;
-  const created = await postJson(`${base}/api/rooms`, { sourceLang: "en", targetLang: "hu" });
+  const hostSecret = randomUUID();
+  const created = await postJson(
+    `${base}/api/rooms`,
+    { sourceLang: "en", targetLang: "hu", hostSecret },
+    20_000,
+    { "x-host-secret": hostSecret },
+  );
   if (created.status !== 201 || typeof created.json.code !== "string") {
     throw new Error(`could not create room (${created.status})`);
   }
@@ -979,7 +1003,7 @@ async function runStepMeasured(
     const cpuBefore = pid ? safeCpu(pid) : null;
     const wallBefore = Date.now();
     sampler?.setBusy(true);
-    const result = await runLine(base, code, listeners, lineText(listenersRequested, index + 1), timeoutMs, live);
+    const result = await runLine(base, code, hostSecret, listeners, lineText(listenersRequested, index + 1), timeoutMs, live);
     const wallAfter = Date.now();
     if (pid && cpuBefore !== null) {
       const cpuAfter = safeCpu(pid);

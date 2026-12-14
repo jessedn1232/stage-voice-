@@ -1,30 +1,45 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { languageOptionLabel, type LangCode } from "@shared/languages";
+import { langDir, langNative, languageOptionLabel, speechTag, type LangCode } from "@shared/languages";
 import { demoPhrase } from "@shared/phrasebook";
-import { normalizeRoomCode } from "@shared/rooms";
+import { isCustomRoomCode, normalizeRoomCode } from "@shared/rooms";
 import type { WireSegment } from "@shared/wire";
 import { api } from "../api";
 import { GlossaryEditor } from "../components/GlossaryEditor";
 import { LanguagePair } from "../components/LanguagePair";
 import { LevelMeter } from "../components/LevelMeter";
+import { Mark } from "../components/Mark";
+import { QuestionPanel } from "../components/QuestionPanel";
+import { TranscriptDownload } from "../components/TranscriptDownload";
 import { useCapture } from "../hooks/useCapture";
 import { useHealth } from "../hooks/useHealth";
 import { useRoom } from "../hooks/useRoom";
+import { ShareButton } from "../components/ShareButton";
 import { loadGlossary, saveGlossary } from "../lib/glossaryStore";
-import { Mark } from "../components/Mark";
+import { hostHeaders, hostSecret, rememberedRoomCode, startHostRoom } from "../lib/hostRoom";
 import { joinUrl, qrDataUrl } from "../lib/qr";
+import { roomShare } from "../lib/share";
 import { unlockAudioSync } from "../lib/speaker";
-
-interface CreatedRoom {
-  code: string;
-}
 
 export function HostStudio() {
   const params = useParams();
   const navigate = useNavigate();
   const code = params.code ? normalizeRoomCode(params.code) : null;
-  const { room, connected, status, ingest } = useRoom(code, "host");
+  const custom = Boolean(code && isCustomRoomCode(code));
+  const [ready, setReady] = useState(!custom);
+  const [trackedCode, setTrackedCode] = useState(code);
+  const [conflict, setConflict] = useState("");
+  const [missing, setMissing] = useState(false);
+  if (trackedCode !== code) {
+    setTrackedCode(code);
+    setReady(!(code && isCustomRoomCode(code)));
+    setConflict("");
+    setMissing(false);
+  }
+  const [roomName, setRoomName] = useState(rememberedRoomCode);
+  const [muted, setMuted] = useState(false);
+  const mutedRef = useRef(false);
+  const { room, connected, status, ingest } = useRoom(code && ready ? code : null, "host");
   const health = useHealth();
   const [qr, setQr] = useState("");
   const [stage, setStage] = useState(false);
@@ -33,7 +48,6 @@ export function HostStudio() {
   const [busy, setBusy] = useState(false);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState("");
-  const [missing, setMissing] = useState(false);
   const [micOn, setMicOn] = useState(false);
   const [deviceId, setDeviceId] = useState("");
   const [interim, setInterim] = useState("");
@@ -55,12 +69,30 @@ export function HostStudio() {
 
   useEffect(() => {
     if (!code) return;
+    if (!isCustomRoomCode(code)) {
+      let cancel = false;
+      fetch(`/api/rooms/${encodeURIComponent(code)}`)
+        .then((response) => {
+          if (!cancel && response.status === 404) setMissing(true);
+        })
+        .catch(() => undefined);
+      return () => {
+        cancel = true;
+      };
+    }
     let cancel = false;
-    fetch(`/api/rooms/${code}`)
-      .then((response) => {
-        if (!cancel && response.status === 404) setMissing(true);
-      })
-      .catch(() => undefined);
+    setReady(false);
+    void (async () => {
+      try {
+        await startHostRoom({ code, glossary: loadGlossary() });
+        if (!cancel) setReady(true);
+      } catch (cause) {
+        if (cancel) return;
+        const message = cause instanceof Error ? cause.message : "Could not open that room.";
+        if (/another host/i.test(message)) setConflict(message);
+        else setError(message);
+      }
+    })();
     return () => {
       cancel = true;
     };
@@ -114,11 +146,7 @@ export function HostStudio() {
     setCreating(true);
     setError("");
     try {
-      const created = await api<CreatedRoom>("/api/rooms", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sourceLang: "en", targetLang: "hu", glossary: loadGlossary() }),
-      });
+      const created = await startHostRoom({ code: roomName, glossary: loadGlossary() });
       navigate(`/host/${created.code}`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not start the session.");
@@ -127,22 +155,22 @@ export function HostStudio() {
   }
 
   async function broadcastText(text: string) {
-    if (!code || paused) return;
+    if (!code || paused || mutedRef.current) return;
     setError("");
     const data = await api<{ segment: WireSegment }>(`/api/rooms/${code}/utterance`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: hostHeaders(),
       body: JSON.stringify({ text }),
     });
     ingest({ type: "segment", segment: data.segment, listenerCount: room?.listenerCount ?? 0 });
   }
 
   async function broadcastAudio(blob: Blob) {
-    if (!code || paused) return;
+    if (!code || paused || mutedRef.current) return;
     setError("");
     const response = await fetch(`/api/rooms/${code}/utterance`, {
       method: "POST",
-      headers: { "Content-Type": blob.type || "audio/webm" },
+      headers: { "Content-Type": blob.type || "audio/webm", "x-host-secret": hostSecret() },
       body: blob,
     });
     const data = (await response.json().catch(() => ({}))) as { segment?: WireSegment; message?: string };
@@ -154,6 +182,10 @@ export function HostStudio() {
   }
 
   async function sendManual(text: string) {
+    if (mutedRef.current) {
+      setError("Microphone muted. Unmute to send a line.");
+      return;
+    }
     setBusy(true);
     try {
       await broadcastText(text);
@@ -176,7 +208,7 @@ export function HostStudio() {
     try {
       await api(`/api/rooms/${code}/languages`, {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
+        headers: hostHeaders(),
         body: JSON.stringify({ sourceLang: source, targetLang: target }),
       });
     } catch (cause) {
@@ -191,7 +223,7 @@ export function HostStudio() {
     try {
       await api(`/api/rooms/${code}/glossary`, {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
+        headers: hostHeaders(),
         body: JSON.stringify({ terms: saved }),
       });
     } catch (cause) {
@@ -207,7 +239,7 @@ export function HostStudio() {
     try {
       await api(`/api/rooms/${code}/control`, {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
+        headers: hostHeaders(),
         body: JSON.stringify({ paused: next }),
       });
     } catch (cause) {
@@ -232,9 +264,45 @@ export function HostStudio() {
         <p className="eyebrow">Host studio</p>
         <h1>Open a live room</h1>
         <p className="lede">The audience joins with a code. You can test the whole path with the demo phrase before anyone scans.</p>
+        <label className="device">
+          <span>Permanent room name</span>
+          <input
+            data-testid="custom-room"
+            value={roomName}
+            onChange={(event) => setRoomName(event.target.value.toLowerCase())}
+            placeholder="vital-team"
+            aria-label="Permanent room name"
+            maxLength={32}
+            autoCapitalize="none"
+          />
+        </label>
+        <p className="pair-note">Leave this blank for a one-time code. A name like vital-team keeps the same join link and QR.</p>
         <button type="button" className="btn primary xl" data-testid="start-session" disabled={creating} onClick={() => void startRoom()}>
           {creating ? "Opening the Room…" : <>Start Live Session <span className="arrow" aria-hidden="true">→</span></>}
         </button>
+        {error ? <p className="banner">{error}</p> : null}
+      </section>
+    );
+  }
+
+  if (conflict) {
+    return (
+      <section className="empty-studio">
+        <h1>Room already live</h1>
+        <p className="banner" data-testid="room-conflict">
+          {conflict}
+        </p>
+        <button type="button" className="btn primary" onClick={() => navigate("/host")}>
+          Choose Another Name
+        </button>
+      </section>
+    );
+  }
+
+  if (custom && !ready) {
+    return (
+      <section className="empty-studio">
+        <h1>{error ? "Could not open the room" : "Opening the room…"}</h1>
         {error ? <p className="banner">{error}</p> : null}
       </section>
     );
@@ -259,7 +327,7 @@ export function HostStudio() {
       <section className="booth">
         <div className="code-block">
           <p className="eyebrow">Room</p>
-          <p className="room-code" data-testid="room-code">
+          <p className={custom ? "room-code slug" : "room-code"} data-testid="room-code">
             {code}
           </p>
           <p className="count" data-testid="listener-count">
@@ -267,7 +335,15 @@ export function HostStudio() {
             <span className={connected ? "dot on" : "dot"} />
             {status === "live" ? "Live" : status === "reconnecting" ? "Reconnecting" : "Connecting"}
           </p>
-          {qr ? <img className="qr" data-testid="qr-image" src={qr} alt={`QR code to join room ${code}`} /> : <div className="qr skeleton" />}
+          <p className="lang-tally" data-testid="listener-languages">
+            {(room?.byLanguage ?? []).length === 0
+              ? "Languages appear as people join"
+              : (room?.byLanguage ?? []).map((item) => `${langNative(item.lang)} ${item.count}`).join(" · ")}
+          </p>
+          <div className="qr-share">
+            {qr ? <img className="qr" data-testid="qr-image" src={qr} alt={`QR code to join room ${code}`} /> : <div className="qr skeleton" />}
+            <ShareButton label="Share join link" testId="share-join" payload={() => roomShare(window.location.origin, code)} />
+          </div>
           <p className="join-link">{link}</p>
           <div className="row">
             <button type="button" className="btn ghost" onClick={() => void copyLink()}>
@@ -287,11 +363,13 @@ export function HostStudio() {
             void updateLanguages(source, target);
           }}
         />
-        <p className="pair-note">Audience default. Each listener can switch to any of the six languages on their phone.</p>
+        <p className="pair-note">Audience default. Each listener can switch to any language on their phone.</p>
 
         <div className="mic-box">
           <div className="mic-head">
-            <h2>{micOn && !paused ? (hearing ? "Hearing" : "Microphone live") : "Microphone"}</h2>
+            <h2>
+              {paused ? "Paused" : muted ? "Muted" : micOn ? (hearing ? "Hearing" : "Microphone live") : "Microphone"}
+            </h2>
             <p data-testid="capture-mode">
               {mode === "neural"
                 ? "Neural transcription uses the selected microphone, interface, or Zoom device."
@@ -343,6 +421,19 @@ export function HostStudio() {
             <button type="button" className="btn ghost" data-testid="pause-toggle" onClick={() => void togglePause()}>
               {paused ? "Resume Broadcast" : "Pause Broadcast"}
             </button>
+            <button
+              type="button"
+              className={muted ? "btn green" : "btn ghost"}
+              data-testid="mute-toggle"
+              aria-pressed={muted}
+              disabled={!micOn || paused}
+              onClick={() => {
+                mutedRef.current = !mutedRef.current;
+                setMuted(mutedRef.current);
+              }}
+            >
+              {muted ? "Unmute Microphone" : "Mute Microphone"}
+            </button>
           </div>
           {interim ? (
             <p className="interim" data-testid="interim">
@@ -388,6 +479,7 @@ export function HostStudio() {
         </form>
 
         {paused ? <p className="banner">Paused. The audience will not receive new lines.</p> : null}
+        {muted && !paused ? <p className="banner">Microphone muted. New lines stay on this device.</p> : null}
         {error ? (
           <p className="banner" data-testid="broadcast-error">
             {error}
@@ -410,12 +502,18 @@ export function HostStudio() {
           <ol className="lines">
             {lines.map((segment) => (
               <li key={segment.id} data-testid="transcript-line">
-                <p className="heard">{segment.translatedText}</p>
-                <p className="spoken">{segment.sourceText}</p>
+                <p className="heard" dir={langDir(segment.targetLang)} lang={speechTag(segment.targetLang)}>
+                  {segment.translatedText}
+                </p>
+                <p className="spoken" dir={langDir(segment.sourceLang)} lang={speechTag(segment.sourceLang)}>
+                  {segment.sourceText}
+                </p>
               </li>
             ))}
           </ol>
         )}
+        <QuestionPanel code={code} hostLang={sourceLang} questions={room?.questions ?? []} />
+        <TranscriptDownload code={code} />
       </section>
 
       {stage && qr ? (

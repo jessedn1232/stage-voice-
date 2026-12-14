@@ -1,12 +1,22 @@
 import { useEffect, useRef, useState } from "react";
+import type { LangCode } from "@shared/languages";
 import type { RoomView, ServerMessage } from "@shared/wire";
 import { reduceRoom } from "@shared/wire";
 
-export function useRoom(code: string | null, role: "host" | "listener") {
+export function useRoom(code: string | null, role: "host" | "listener", hear?: LangCode | null) {
   const [room, setRoom] = useState<RoomView | null>(null);
   const [connected, setConnected] = useState(false);
   const [status, setStatus] = useState<"connecting" | "live" | "reconnecting">("connecting");
   const pending = useRef<ServerMessage[]>([]);
+  const hearRef = useRef(hear);
+  hearRef.current = hear;
+  const socketRef = useRef<WebSocket | null>(null);
+
+  function publishHear(socket: WebSocket | null) {
+    const lang = hearRef.current;
+    if (!lang || role !== "listener" || !socket || socket.readyState !== WebSocket.OPEN) return;
+    socket.send(JSON.stringify({ type: "hear", lang }));
+  }
 
   function ingest(message: ServerMessage) {
     setRoom((current) => {
@@ -33,11 +43,13 @@ export function useRoom(code: string | null, role: "host" | "listener") {
     const connect = () => {
       const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
       socket = new WebSocket(`${protocol}//${window.location.host}/ws?room=${encodeURIComponent(code)}&role=${role}`);
+      socketRef.current = socket;
       socket.onopen = () => {
         if (stopped) return;
         attempt = 0;
         setConnected(true);
         setStatus("live");
+        publishHear(socket);
       };
       socket.onmessage = (event) => {
         const message = JSON.parse(String(event.data)) as ServerMessage;
@@ -58,10 +70,17 @@ export function useRoom(code: string | null, role: "host" | "listener") {
       stopped = true;
       window.clearTimeout(timer);
       socket?.close();
+      if (socketRef.current === socket) socketRef.current = null;
     };
     // ingest is stable enough for the socket lifetime; code/role restart the socket.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [code, role]);
+
+  useEffect(() => {
+    publishHear(socketRef.current);
+    // publishHear reads the latest language from hearRef.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hear, code, role]);
 
   return { room, connected, status, ingest };
 }

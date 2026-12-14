@@ -48,6 +48,13 @@ describe("broadcast server", () => {
     await app.close();
   });
 
+  it("answers a lightweight keep-awake probe", async () => {
+    const healthz = await fetch(`${app.base}/healthz`);
+    expect(healthz.status).toBe(200);
+    expect(healthz.headers.get("content-type")).toContain("text/plain");
+    expect(await healthz.text()).toBe("ok");
+  });
+
   it("reports free live voice when no keys are set", async () => {
     const health = (await (await fetch(`${app.base}/api/health`)).json()) as { voiceLabel: string; voiceEngine: string };
     expect(health.voiceLabel).toBe("Free Live AI Voice");
@@ -205,7 +212,7 @@ describe("broadcast server", () => {
     const rejected = await fetch(`${app.base}/api/hear`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: "Hello", sourceLang: "en", targetLang: "pt" }),
+      body: JSON.stringify({ text: "Hello", sourceLang: "en", targetLang: "sv" }),
     });
     expect(rejected.status).toBe(400);
   });
@@ -417,5 +424,202 @@ describe("free voice falls back without breaking playback", () => {
     expect(body.segment.audioUrl).toBeNull();
     const health = (await (await fetch(`${app.base}/api/health`)).json()) as { voiceLabel: string };
     expect(health.voiceLabel).toBe("Browser Fallback");
+  });
+});
+
+describe("transcript, questions, and permanent rooms", () => {
+  const ctx = listen();
+  let app: Awaited<typeof ctx>;
+
+  beforeAll(async () => {
+    app = await ctx;
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it("keeps a named room for the same host and blocks a different host", async () => {
+    const secret = "host-secret-vital-1";
+    const created = await fetch(`${app.base}/api/rooms`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-host-secret": secret },
+      body: JSON.stringify({ code: "vital-team", sourceLang: "en", targetLang: "hu", hostSecret: secret }),
+    });
+    expect(created.status).toBe(201);
+    const room = (await created.json()) as { code: string; joinPath: string };
+    expect(room.code).toBe("vital-team");
+    expect(room.joinPath).toBe("/listen/vital-team");
+
+    const reclaimed = await fetch(`${app.base}/api/rooms`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-host-secret": secret },
+      body: JSON.stringify({ code: "Vital Team", hostSecret: secret }),
+    });
+    expect(reclaimed.status).toBe(200);
+
+    const clash = await fetch(`${app.base}/api/rooms`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-host-secret": "another-host-secret" },
+      body: JSON.stringify({ code: "vital-team" }),
+    });
+    expect(clash.status).toBe(409);
+    const missing = await fetch(`${app.base}/api/rooms/not-open-yet`);
+    expect(missing.status).toBe(404);
+  });
+
+  it("downloads a transcript with an extractive summary in the original and in Hungarian", async () => {
+    const secret = "host-secret-notes-11";
+    const created = await fetch(`${app.base}/api/rooms`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-host-secret": secret },
+      body: JSON.stringify({ code: "vital-notes", hostSecret: secret }),
+    });
+    expect(created.status).toBe(201);
+    const uttered = await fetch(`${app.base}/api/rooms/vital-notes/utterance`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-host-secret": secret },
+      body: JSON.stringify({ text: demoPhrase("en") }),
+    });
+    expect(uttered.status).toBe(200);
+
+    const original = await fetch(`${app.base}/api/rooms/vital-notes/transcript?lang=original&format=txt`);
+    expect(original.status).toBe(200);
+    expect(original.headers.get("content-disposition")).toContain("vital-voice-vital-notes-original.txt");
+    const text = await original.text();
+    expect(text).toContain("Summary");
+    expect(text).toContain("disappears when the room ends or the server restarts");
+    expect(text).toContain("Vital Health");
+    expect(text).toContain("Elite Pack");
+
+    const hungarian = await fetch(`${app.base}/api/rooms/vital-notes/transcript?format=md&lang=hu`);
+    const markdown = await hungarian.text();
+    expect(hungarian.status).toBe(200);
+    expect(markdown).toContain("## Summary");
+    expect(markdown).toContain("Üdvözöljük");
+
+    const srt = await fetch(`${app.base}/api/rooms/vital-notes/transcript?format=srt&lang=original`);
+    expect(await srt.text()).toContain("-->");
+  });
+
+  it("translates a listener question for the host and rate limits the next one", async () => {
+    const created = await (
+      await fetch(`${app.base}/api/rooms`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      })
+    ).json() as { code: string };
+
+    const ws = new WebSocket(`${app.base.replace("http", "ws")}/ws?room=${created.code}&role=host`);
+    const live = collect(ws);
+    await new Promise<void>((resolve, reject) => {
+      ws.once("open", () => resolve());
+      ws.once("error", reject);
+    });
+
+    const listener = new WebSocket(`${app.base.replace("http", "ws")}/ws?room=${created.code}&role=listener`);
+    await new Promise<void>((resolve, reject) => {
+      listener.once("open", () => resolve());
+      listener.once("error", reject);
+    });
+    listener.send(JSON.stringify({ type: "hear", lang: "fr" }));
+    const tally = await live.waitFor(
+      (message) => message.type === "listeners" && message.byLanguage.some((item) => item.lang === "fr" && item.count === 1),
+    );
+    expect(tally.type).toBe("listeners");
+
+    const asked = await fetch(`${app.base}/api/rooms/${created.code}/questions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "Köszönöm.", lang: "hu", listenerId: "listener-1" }),
+    });
+    expect(asked.status).toBe(201);
+    const body = (await asked.json()) as { question: { id: string; text: string; translatedText: string; status: string } };
+    expect(body.question.text).toBe("Köszönöm.");
+    expect(body.question.translatedText).toBe("Thank you.");
+    const pushed = await live.waitFor((message) => message.type === "question");
+    expect(pushed.type).toBe("question");
+
+    const limited = await fetch(`${app.base}/api/rooms/${created.code}/questions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "Köszönöm.", lang: "hu", listenerId: "listener-1" }),
+    });
+    expect(limited.status).toBe(429);
+
+    const tooLong = await fetch(`${app.base}/api/rooms/${created.code}/questions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "x".repeat(281), lang: "en", listenerId: "listener-2" }),
+    });
+    expect(tooLong.status).toBe(400);
+
+    const answered = await fetch(`${app.base}/api/rooms/${created.code}/questions/${body.question.id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status: "answered" }),
+    });
+    expect(answered.status).toBe(200);
+    const update = (await answered.json()) as { question: { status: string } };
+    expect(update.question.status).toBe("answered");
+
+    ws.close();
+    listener.close();
+  });
+});
+
+describe("cached female and male voices", () => {
+  const calls: string[] = [];
+  const ctx = listen({
+    freeProviders: true,
+    translateFree: async (text) => ({ text: `hu ${text}`, engine: "google" }),
+    freeSpeak: async (_text, _lang, voice) => {
+      calls.push(voice ?? "default");
+      return { engine: "edge", audio: Buffer.from(voice ?? "default") };
+    },
+  });
+  let app: Awaited<typeof ctx>;
+
+  beforeAll(async () => {
+    app = await ctx;
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it("speaks each voice once and reuses the audio for the next listener", async () => {
+    const body = {
+      text: "Please welcome the guests tonight.",
+      sourceLang: "en",
+      targetLang: "hu",
+      glossary: ["Vital Health"],
+    };
+    const female = await fetch(`${app.base}/api/hear`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...body, voice: "female" }),
+    });
+    const again = await fetch(`${app.base}/api/hear`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...body, voice: "female" }),
+    });
+    const male = await fetch(`${app.base}/api/hear`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...body, voice: "male" }),
+    });
+    const first = (await female.json()) as { audioUrl: string; text: string };
+    const second = (await again.json()) as { audioUrl: string };
+    const third = (await male.json()) as { audioUrl: string; voiceEngine: string };
+    expect(female.status).toBe(200);
+    expect(first.text).toContain("hu ");
+    expect(second.audioUrl).toBe(first.audioUrl);
+    expect(third.audioUrl).not.toBe(first.audioUrl);
+    expect(third.voiceEngine).toBe("edge");
+    expect(calls.filter((voice) => voice === "hu-HU-NoemiNeural")).toHaveLength(1);
+    expect(calls.filter((voice) => voice === "hu-HU-TamasNeural")).toHaveLength(1);
   });
 });
