@@ -48,6 +48,13 @@ describe("broadcast server", () => {
     await app.close();
   });
 
+  it("answers a lightweight keep-awake probe", async () => {
+    const healthz = await fetch(`${app.base}/healthz`);
+    expect(healthz.status).toBe(200);
+    expect(healthz.headers.get("content-type")).toContain("text/plain");
+    expect(await healthz.text()).toBe("ok");
+  });
+
   it("reports free live voice when no keys are set", async () => {
     const health = (await (await fetch(`${app.base}/api/health`)).json()) as { voiceLabel: string; voiceEngine: string };
     expect(health.voiceLabel).toBe("Free Live AI Voice");
