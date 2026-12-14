@@ -2,7 +2,9 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { normalizeRoomCode } from "@shared/rooms";
 import { api } from "../api";
+import { ShareButton } from "../components/ShareButton";
 import { loadGlossary } from "../lib/glossaryStore";
+import { appShare } from "../lib/share";
 
 interface CreatedRoom {
   code: string;
@@ -48,6 +50,10 @@ export function Landing() {
         <li>Headphone audio</li>
         <li>Face to face</li>
       </ul>
+
+      <div className="landing-share">
+        <ShareButton label="Share Vital Voice" testId="share-app" payload={() => appShare(window.location.origin)} />
+      </div>
 
       <div className="mode-grid">
         <article className="mode mode-hero">

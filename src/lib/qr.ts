@@ -1,7 +1,8 @@
 import QRCode from "qrcode";
+import { listenerUrl } from "./share";
 
 export function joinUrl(code: string): string {
-  return `${window.location.origin}/listen/${code}`;
+  return listenerUrl(window.location.origin, code);
 }
 
 export function qrDataUrl(text: string): Promise<string> {
