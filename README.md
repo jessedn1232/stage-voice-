@@ -28,6 +28,10 @@ npm start
 
 Open http://127.0.0.1:8787.
 
+## Keep awake
+
+The hosted app at https://vital-voice.onrender.com runs on Render's free tier, which sleeps after 15 minutes without a request. `.github/workflows/keep-awake.yml` pings `GET /healthz` every 10 minutes (and can be run by hand from the Actions tab) so the process stays up. The probe returns plain `ok` and does no translation or voice work. GitHub may start a scheduled run later than the cron time. GitHub also disables scheduled workflows after 60 days without a commit or other repository activity; turn the workflow back on from the Actions tab.
+
 ## Neural AI Voice
 
 Copy `.env.example` to `.env`.

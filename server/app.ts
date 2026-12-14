@@ -113,6 +113,11 @@ export function createApp(deps: AppDeps = {}) {
   });
   app.use(express.json({ limit: "1mb" }));
 
+  // Keep-awake probe. No engine, room, or network work — safe to hit on a timer.
+  app.get("/healthz", (_req, res) => {
+    res.status(200).type("text/plain; charset=utf-8").send("ok");
+  });
+
   const server = createServer(app);
   const wss = new WebSocketServer({ server, path: "/ws" });
 
@@ -582,7 +587,7 @@ export function createApp(deps: AppDeps = {}) {
         next();
         return;
       }
-      if (req.path.startsWith("/api") || req.path.startsWith("/ws") || req.path.includes(".")) {
+      if (req.path.startsWith("/api") || req.path.startsWith("/ws") || req.path === "/healthz" || req.path.includes(".")) {
         next();
         return;
       }
