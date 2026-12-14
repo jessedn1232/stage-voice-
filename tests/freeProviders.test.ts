@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { LANGS } from "../shared/languages";
+import { LANGS, translateCode } from "../shared/languages";
 import { translateFreeChain } from "../server/freeTranslate";
 import { FREE_VOICES, freeVoicesCoverEveryLanguage, googleSpeak, googleTtsLang, synthesizeFree } from "../server/freeVoice";
 
@@ -40,14 +40,14 @@ describe("free translation chain", () => {
     expect(recovered).toEqual({ text: "Bonjour Vital Health.", engine: "mymemory" });
   });
 
-  it("asks Google, then MyMemory, for every pair among the six languages", async () => {
+  it("asks Google, then MyMemory, for every supported pair", async () => {
     for (const source of LANGS) {
       for (const target of LANGS) {
         if (source.code === target.code) continue;
         const google = (async (input: Parameters<typeof fetch>[0]) => {
           const url = String(input);
-          expect(url).toContain(`sl=${source.code}`);
-          expect(url).toContain(`tl=${target.code}`);
+          expect(url).toContain(`sl=${translateCode(source.code)}`);
+          expect(url).toContain(`tl=${translateCode(target.code)}`);
           return jsonResponse([[["translated", "source"]]]);
         }) as typeof fetch;
         await expect(translateFreeChain("Hello Vital Health.", source.code, target.code, google)).resolves.toEqual({
@@ -58,7 +58,7 @@ describe("free translation chain", () => {
         const memory = (async (input: Parameters<typeof fetch>[0]) => {
           const url = String(input);
           if (url.includes("googleapis")) return new Response("no", { status: 503 });
-          expect(url).toContain(`langpair=${source.code}|${target.code}`);
+          expect(url).toContain(`langpair=${translateCode(source.code)}|${translateCode(target.code)}`);
           return jsonResponse({ responseData: { translatedText: `${target.code} line` } });
         }) as typeof fetch;
         await expect(translateFreeChain("Hello Vital Health.", source.code, target.code, memory)).resolves.toEqual({
@@ -73,16 +73,21 @@ describe("free translation chain", () => {
 describe("free neural voice", () => {
   it("has a neural voice for every supported language", () => {
     expect(freeVoicesCoverEveryLanguage()).toBe(true);
-    for (const lang of LANGS) expect(FREE_VOICES[lang.code]).toMatch(/Neural$/);
-    expect(FREE_VOICES).toEqual({
-      en: "en-US-AriaNeural",
-      hu: "hu-HU-NoemiNeural",
-      fr: "fr-FR-DeniseNeural",
-      es: "es-ES-ElviraNeural",
-      de: "de-DE-KatjaNeural",
-      ro: "ro-RO-AlinaNeural",
-    });
-    for (const lang of LANGS) expect(googleTtsLang(lang.code)).toBe(lang.code);
+    expect(FREE_VOICES.en).toEqual({ female: "en-US-AriaNeural", male: "en-US-GuyNeural" });
+    expect(FREE_VOICES.hu).toEqual({ female: "hu-HU-NoemiNeural", male: "hu-HU-TamasNeural" });
+    expect(FREE_VOICES.pt).toEqual({ female: "pt-BR-FranciscaNeural", male: "pt-BR-AntonioNeural" });
+    expect(FREE_VOICES.zh).toEqual({ female: "zh-CN-XiaoxiaoNeural", male: "zh-CN-YunxiNeural" });
+    expect(FREE_VOICES.ar).toEqual({ female: "ar-SA-ZariyahNeural", male: "ar-SA-HamedNeural" });
+    expect(FREE_VOICES.ja).toEqual({ female: "ja-JP-NanamiNeural", male: "ja-JP-KeitaNeural" });
+    for (const lang of LANGS) {
+      expect(FREE_VOICES[lang.code].female.startsWith(lang.tag)).toBe(true);
+      expect(FREE_VOICES[lang.code].male.startsWith(lang.tag)).toBe(true);
+      expect(FREE_VOICES[lang.code].female).not.toBe(FREE_VOICES[lang.code].male);
+    }
+    for (const lang of LANGS) {
+      const expected = lang.code === "zh" ? "zh-CN" : lang.code === "pt" ? "pt-BR" : lang.code;
+      expect(googleTtsLang(lang.code)).toBe(expected);
+    }
   });
 
   it("requests Google speech with the matching language code", async () => {

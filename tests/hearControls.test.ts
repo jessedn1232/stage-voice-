@@ -15,6 +15,10 @@ describe("hear in my language", () => {
       }),
     );
     expect(html).toContain("Hear in my language");
+    expect(html).toContain('data-testid="hear-search"');
+    expect(html).toContain("Italiano");
+    expect(html).toContain("العربية");
+    expect(html).toContain('dir="rtl"');
     expect(html).toContain("English");
     expect(html).toContain("Magyar");
     expect(html).toContain("Français");

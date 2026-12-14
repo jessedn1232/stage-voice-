@@ -59,8 +59,41 @@ export function protectTerms(input: string, glossary: readonly string[]): Protec
   return { text, tokens };
 }
 
+const HU_VOWEL_SOUND = /^[aáeéiíoóöőuúüű]/i;
+
 function startsWithVowel(term: string): boolean {
-  return /^[aáeéiíoóöőuúüű]/i.test(term.trim());
+  return HU_VOWEL_SOUND.test(term.trim());
+}
+
+function hungarianArticle(article: string, needsAz: boolean): string {
+  const capital = article[0] === article[0]?.toUpperCase();
+  const allCaps = article === article.toUpperCase() && article.length > 1;
+  if (needsAz) {
+    if (allCaps) return "AZ";
+    return capital ? "Az" : "az";
+  }
+  return capital ? "A" : "a";
+}
+
+/**
+ * Hungarian uses "a" before a consonant and "az" before a vowel sound.
+ * "A" at the start of a sentence becomes "Az". The check is the written
+ * first letter (a á e é i í o ó ö ő u ú ü ű), which is the vowel sound
+ * for the words Vital Voice speaks, including glossary terms.
+ */
+export function fixHungarianArticles(text: string): string {
+  return text.replace(
+    /(^|[^\p{L}\p{N}])(az|a)(\s+)(?=\p{L})/giu,
+    (match, prefix: string, article: string, space: string, offset: number, full: string) => {
+      const rest = full.slice(offset + match.length);
+      const word = rest.match(/^[\p{L}\p{M}][\p{L}\p{M}\p{N}'’-]*/u)?.[0] ?? "";
+      if (!word) return match;
+      const needsAz = startsWithVowel(word);
+      const isAz = article.toLowerCase() === "az";
+      if (needsAz === isAz) return match;
+      return `${prefix}${hungarianArticle(article, needsAz)}${space}`;
+    },
+  );
 }
 
 export function restoreTerms(text: string, tokens: readonly GlossaryToken[]): string {
@@ -69,7 +102,13 @@ export function restoreTerms(text: string, tokens: readonly GlossaryToken[]): st
     // Translators sometimes glue a suffix onto the placeholder ("ZGLOSSARY0Z-et").
     const pattern = new RegExp(`${escapeRegExp(token)}(?:-[\\p{L}]{1,16})?`, "giu");
     restored = restored.replace(pattern, term);
-    if (startsWithVowel(term)) continue;
+    if (startsWithVowel(term)) {
+      // The placeholder starts with a consonant, so a translator writes "a".
+      // A vowel-initial brand ("Elite Pack") needs "az", including "A" → "Az".
+      const article = new RegExp(`\\ba(\\s+)${escapeRegExp(term)}(?![\\p{L}\\p{N}])`, "giu");
+      restored = restored.replace(article, (match) => match.replace(/^a/i, (found) => (found === "A" ? "Az" : "az")));
+      continue;
+    }
     // Hungarian uses "az" only before a vowel. A consonant placeholder makes
     // Google pick "az", which is wrong once the brand is restored.
     const article = new RegExp(`\\baz(\\s+)${escapeRegExp(term)}(?![\\p{L}\\p{N}])`, "giu");

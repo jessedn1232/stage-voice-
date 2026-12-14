@@ -1,4 +1,4 @@
-import type { LangCode } from "../shared/languages";
+import { translateCode, type LangCode } from "../shared/languages";
 import type { FreeTranslation } from "../shared/translate";
 import { withTimeout } from "./timeout";
 
@@ -28,7 +28,7 @@ async function googleTranslate(
   target: LangCode,
   fetchImpl: typeof fetch,
 ): Promise<string> {
-  const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${source}&tl=${target}&dt=t&q=${encodeURIComponent(text)}`;
+  const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${translateCode(source)}&tl=${translateCode(target)}&dt=t&q=${encodeURIComponent(text)}`;
   const response = await withTimeout(
     fetchImpl(url, { headers: { "User-Agent": USER_AGENT, Accept: "application/json" } }),
     8000,
@@ -44,7 +44,7 @@ async function memoryTranslate(
   target: LangCode,
   fetchImpl: typeof fetch,
 ): Promise<string> {
-  const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=${source}|${target}`;
+  const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=${translateCode(source)}|${translateCode(target)}`;
   const response = await withTimeout(
     fetchImpl(url, { headers: { "User-Agent": USER_AGENT, Accept: "application/json" } }),
     8000,

@@ -1,5 +1,5 @@
 import type { TranslationEngine } from "./engines";
-import { protectTerms, restoreTerms, normalizeGlossary } from "./glossary";
+import { fixHungarianArticles, protectTerms, restoreTerms, normalizeGlossary } from "./glossary";
 import { langLabel, type LangCode } from "./languages";
 import { lookupPhrase } from "./phrasebook";
 
@@ -40,6 +40,10 @@ export function buildSystemPrompt(source: LangCode, target: LangCode, tokens: re
   ].join("\n");
 }
 
+function deliver(text: string, engine: TranslationEngine, target: LangCode): TranslateSuccess {
+  return { ok: true, text: target === "hu" ? fixHungarianArticles(text) : text, engine };
+}
+
 function stripWrappingQuotes(value: string): string {
   const trimmed = value.trim();
   if (
@@ -68,7 +72,7 @@ export async function translateText(input: {
     return { ok: false, error: "failed", message: "That line is too long to translate in one pass." };
   }
   if (input.sourceLang === input.targetLang) {
-    return { ok: true, text, engine: "offline" };
+    return deliver(text, "offline", input.targetLang);
   }
 
   const glossary = normalizeGlossary(input.glossary ? [...input.glossary] : undefined);
@@ -79,13 +83,13 @@ export async function translateText(input: {
       try {
         const translated = await input.freeTranslate(protectedText.text, input.sourceLang, input.targetLang);
         const restored = restoreTerms(stripWrappingQuotes(translated.text), protectedText.tokens).trim();
-        if (restored) return { ok: true, text: restored, engine: translated.engine };
+        if (restored) return deliver(restored, translated.engine, input.targetLang);
       } catch {
         /* phrasebook below covers a dead network */
       }
     }
     const phrase = lookupPhrase(text, input.sourceLang, input.targetLang);
-    if (phrase) return { ok: true, text: phrase, engine: "offline" };
+    if (phrase) return deliver(phrase, "offline", input.targetLang);
     return {
       ok: false,
       error: "failed",
@@ -103,7 +107,7 @@ export async function translateText(input: {
           "This line is outside the offline phrasebook. Add OPENAI_API_KEY for live neural translation of free speech, or send the demo phrase.",
       };
     }
-    return { ok: true, text: phrase, engine: "offline" };
+    return deliver(phrase, "offline", input.targetLang);
   }
 
   if (!input.complete) {
@@ -118,7 +122,7 @@ export async function translateText(input: {
     if (!cleaned) {
       return { ok: false, error: "failed", message: "The translator returned an empty line." };
     }
-    return { ok: true, text: restoreTerms(cleaned, protectedText.tokens), engine: "openai" };
+    return deliver(restoreTerms(cleaned, protectedText.tokens), "openai", input.targetLang);
   } catch {
     return { ok: false, error: "failed", message: "Neural translation failed. Try the line again." };
   }
