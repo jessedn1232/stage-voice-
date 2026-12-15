@@ -102,6 +102,7 @@ describe("microphone capture", () => {
   it("stops after a permission error and keeps listening after no-speech", () => {
     const blocked = new FakeRecognition();
     const errors: string[] = [];
+    let fatal = 0;
     const blockedSession = openSpeechSession(blocked, {
       langTag: "hu-HU",
       schedule: () => 1,
@@ -109,12 +110,16 @@ describe("microphone capture", () => {
       onInterim: () => undefined,
       onPhrase: () => undefined,
       onError: (message) => errors.push(message),
+      onFatal: () => {
+        fatal += 1;
+      },
       onHearing: () => undefined,
     });
     blockedSession.start();
     blocked.onerror?.({ error: "not-allowed" });
     blocked.onend?.();
     expect(errors[0]).toMatch(/permission/i);
+    expect(fatal).toBe(1);
     expect(blocked.starts).toBe(1);
 
     const quiet = new FakeRecognition();
@@ -126,6 +131,9 @@ describe("microphone capture", () => {
       onInterim: () => undefined,
       onPhrase: () => undefined,
       onError: (message) => notices.push(message),
+      onFatal: () => {
+        throw new Error("no-speech must keep the microphone on");
+      },
       onHearing: () => undefined,
     });
     quietSession.start();
@@ -135,6 +143,42 @@ describe("microphone capture", () => {
     expect(quiet.starts).toBe(2);
     quietSession.stop();
     blockedSession.stop();
+  });
+
+  it("does not leave the microphone running after audio-capture", () => {
+    class CaptureFail extends FakeRecognition {
+      override start() {
+        super.start();
+        this.onerror?.({ error: "audio-capture" });
+      }
+    }
+    const rec = new CaptureFail();
+    const errors: string[] = [];
+    const phrases: string[] = [];
+    const interim: string[] = [];
+    let fatal = 0;
+    const session = openSpeechSession(rec, {
+      langTag: "en-US",
+      schedule: () => 1,
+      clear: () => undefined,
+      onInterim: (text) => interim.push(text),
+      onPhrase: (text) => phrases.push(text),
+      onError: (message) => errors.push(message),
+      onFatal: () => {
+        fatal += 1;
+      },
+      onHearing: () => undefined,
+    });
+    expect(session.start()).toBe(false);
+    expect(fatal).toBe(1);
+    expect(errors[0]).toMatch(/No microphone was captured/);
+    expect(errors[0]).toMatch(/Zoom/);
+    rec.onend?.();
+    rec.onresult?.(result([{ transcript: "welcome Vital Health", isFinal: true }]));
+    expect(rec.starts).toBe(1);
+    expect(phrases).toEqual([]);
+    expect(interim).toEqual([]);
+    session.stop();
   });
 
   it("does not restart recognition while translated audio is playing", () => {
