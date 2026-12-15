@@ -128,7 +128,13 @@ function startBrowserCapture(
     },
     onPhrase: (text) => live.current.onPhraseText(text),
     onError: (message) => live.current.onError(message),
-    onHearing: (hearing) => live.current.onHearing(hearing),
+    onFatal: () => live.current.onStopped?.(),
+    onHearing: (hearing) => {
+      live.current.onHearing(hearing);
+      // The browser recognizer does not expose samples. Light the meter while
+      // it is hearing so a live mic does not look switched off.
+      live.current.onLevel(hearing ? 0.62 : 0);
+    },
   });
   if (!bound.start()) {
     bound.stop();
@@ -156,6 +162,7 @@ function startNeuralCapture(
 
   if (!navigator.mediaDevices?.getUserMedia) {
     options.onError("This browser cannot open the selected microphone.");
+    options.onStopped?.();
     return { stop() {} };
   }
 
@@ -194,7 +201,9 @@ function startNeuralCapture(
       cleaners.push(startVadRecorder(opened, live, () => cancel));
     })
     .catch(() => {
-      if (!cancel) options.onError("Microphone permission is blocked. Allow the mic in the browser, then try again.");
+      if (cancel) return;
+      live.current.onError("Microphone permission is blocked. Allow the mic in the browser, then try again.");
+      live.current.onStopped?.();
     });
 
   return {

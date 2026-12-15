@@ -436,6 +436,11 @@ export function HostStudio() {
                   ? "Neural transcription uses the selected microphone, interface, or Zoom device."
                   : "The speech recognizer listens in the browser. Words appear here as you speak, then go out as a translation."}
             </p>
+            {error ? (
+              <p className="banner" data-testid="broadcast-error">
+                {error}
+              </p>
+            ) : null}
           </div>
           <fieldset className="source-picker" data-testid="audio-source">
             <legend>Audio source</legend>
@@ -612,11 +617,6 @@ export function HostStudio() {
         ) : null}
         {muted && !paused ? (
           <p className="banner">{audioSource === "tab" ? "Zoom audio muted. New lines stay on this device." : "Microphone muted. New lines stay on this device."}</p>
-        ) : null}
-        {error ? (
-          <p className="banner" data-testid="broadcast-error">
-            {error}
-          </p>
         ) : null}
 
         <GlossaryEditor terms={terms} onChange={(next) => void updateGlossary(next)} />

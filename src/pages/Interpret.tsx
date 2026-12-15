@@ -116,6 +116,13 @@ export function InterpretPage() {
         void translateLine(phrase, spoken, heard);
       },
       onError: (message) => setError(message),
+      onFatal: () => {
+        wantsListen.current = false;
+        sessionRef.current?.stop();
+        sessionRef.current = null;
+        setListening(false);
+        setInterim("");
+      },
       onHearing: () => undefined,
     });
     if (!session.start()) {
