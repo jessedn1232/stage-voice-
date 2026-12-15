@@ -214,6 +214,9 @@ h1 {
 }
 .landing h1 { max-width: 12em; }
 .landing-share { margin-top: 22px; }
+.zoom-landing { margin: 18px 0 0; color: var(--muted); line-height: 1.5; max-width: 40rem; }
+.zoom-landing a, .guide-card a, a.text-link { color: var(--leaf-2); font-weight: 600; }
+a.btn { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
 
 .trust {
   list-style: none;
@@ -651,6 +654,69 @@ textarea { width: 100%; resize: vertical; line-height: 1.45; }
 .meter span { width: 7px; border-radius: 99px; background: #1c3326; display: block; }
 .meter span.on { background: linear-gradient(#2ee6b0, #5ba83a); }
 .interim { margin: 0; color: var(--cream); font-family: var(--display); font-size: 1.35rem; font-weight: 600; letter-spacing: -0.03em; }
+.model-status { margin: 0; color: var(--gold); font-size: 0.95rem; line-height: 1.4; }
+.source-picker { border: 0; margin: 0; padding: 0; display: grid; gap: 8px; }
+.source-picker legend {
+  padding: 0;
+  font-size: 0.72rem;
+  color: var(--leaf-2);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  font-weight: 600;
+}
+.source-options { display: flex; flex-wrap: wrap; gap: 8px; }
+.source-options label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--cream);
+}
+.source-options label.on {
+  background: var(--leaf-2);
+  color: var(--ink);
+  border-color: transparent;
+}
+.source-options input { width: 1.05rem; height: 1.05rem; accent-color: var(--ink); }
+.zoom-chat { display: grid; gap: 8px; }
+.zoom-chat textarea { width: 100%; line-height: 1.45; }
+.zoom-chat > label {
+  color: var(--leaf-2);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+.guide { display: grid; gap: 16px; max-width: 40rem; }
+.guide h1 { font-size: clamp(1.9rem, 4.6vw, 3.1rem); max-width: 14em; }
+.guide-card {
+  background: linear-gradient(180deg, rgba(243, 241, 230, 0.03), transparent 40%), var(--card);
+  border: 1px solid var(--line);
+  border-radius: 28px;
+  padding: 20px 18px;
+}
+.guide-card h2 {
+  margin: 0 0 8px;
+  font-family: var(--display);
+  font-size: 1.35rem;
+  letter-spacing: -0.04em;
+}
+.guide-card p { margin: 0 0 10px; color: var(--muted); line-height: 1.5; }
+.guide-card ol {
+  margin: 0;
+  padding-left: 1.2rem;
+  display: grid;
+  gap: 10px;
+  color: var(--muted);
+  line-height: 1.45;
+}
 
 .lines, .history ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
 .lines li, .history li {

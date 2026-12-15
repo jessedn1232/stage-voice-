@@ -58,10 +58,13 @@ The editor starts with **Vital Health**, **VitalHealth Global**, **Vital Sense**
 
 ## Zoom
 
-1. Start the session and choose **Show QR on stage**.
-2. Share that window, or drop the join link in chat.
-3. Everyone opens it on their phone and taps once.
-4. With an OpenAI key, pick the Zoom or interface input in the host device list. That device is what gets transcribed.
+Open `/zoom` in the app for the short setup guide (also linked from the home page and the host page).
+
+- **You are speaking.** Run the host page in Chrome on the same computer, turn on the microphone, and paste **Copy for Zoom Chat** into the meeting. That message contains the `/listen/` link. Listeners open it on their phones, pick a language, use earbuds, and turn the Zoom volume down.
+- **Someone else is speaking.** On the host page choose **Zoom / tab audio**, then **Share Zoom Tab**. Chrome or Edge must share the Zoom web client tab with **Share tab audio** ticked (`getDisplayMedia({ audio: true, video: true })`). The browser speech recognizer cannot accept a tab stream, so this path transcribes on the computer with Whisper Tiny (`onnx-community/whisper-tiny` through `@huggingface/transformers`, quantized, single-threaded WASM, about 40 MB the first time). It does not call a paid API. Phrases are cut on a short pause, then transcribed, so they are not word-by-word like the microphone. Safari and Firefox cannot share tab audio. Stopping the share stops the source. Pause stops the share too; share the tab again after resume. Mute still keeps new lines on the host machine.
+- **Zoom desktop app.** On Windows, share the entire screen and tick **Share system audio**. Mac cannot capture system audio this way. A free virtual cable also works: BlackHole on Mac, VB-Cable on Windows, set as the Zoom speaker and the system input, then use **Microphone** (or the input list when a neural key is configured).
+
+With an OpenAI key, the microphone path can still pick a Zoom or interface device from the input list. Tab audio stays on the free on-device model either way.
 
 ## Tests
 
