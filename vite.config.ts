@@ -9,6 +9,12 @@ export default defineConfig({
       "@shared": path.resolve(__dirname, "shared"),
     },
   },
+  worker: {
+    format: "es",
+  },
+  optimizeDeps: {
+    exclude: ["@huggingface/transformers"],
+  },
   build: {
     rollupOptions: {
       input: {

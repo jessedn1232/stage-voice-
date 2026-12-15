@@ -2,10 +2,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { speechTag, type LangCode } from "@shared/languages";
 import { createVadState, vadStep } from "@shared/vad";
 import { openSpeechSession, opensDeviceCapture, type SpeechRecognitionLike } from "@shared/speechSession";
+import type { AudioSource } from "@shared/tabAudio";
+import { startTabAudioCapture } from "../lib/tabCapture";
 
 export interface CaptureOptions {
   active: boolean;
   mode: "neural" | "browser";
+  source: AudioSource;
   deviceId: string;
   sourceLang: LangCode;
   onPhraseText: (text: string) => void;
@@ -14,12 +17,15 @@ export interface CaptureOptions {
   onError: (message: string) => void;
   onLevel: (level: number) => void;
   onHearing: (hearing: boolean) => void;
+  onStopped?: () => void;
+  onModel?: (message: string) => void;
 }
 
 export interface CaptureStart {
   sourceLang?: LangCode;
   deviceId?: string;
   mode?: "neural" | "browser";
+  source?: AudioSource;
 }
 
 type Rec = SpeechRecognitionLike;
@@ -67,6 +73,21 @@ export function useCapture(options: CaptureOptions) {
     (overrides: CaptureStart = {}) => {
       stop();
       const current = { ...live.current, ...overrides };
+      if (current.source === "tab") {
+        const tab = startTabAudioCapture({
+          getSourceLang: () => live.current.sourceLang,
+          onPhraseText: (text) => live.current.onPhraseText(text),
+          onInterim: (text) => live.current.onInterim(text),
+          onError: (message) => live.current.onError(message),
+          onLevel: (level) => live.current.onLevel(level),
+          onHearing: (hearing) => live.current.onHearing(hearing),
+          onStopped: () => live.current.onStopped?.(),
+          onModel: (message) => live.current.onModel?.(message),
+        });
+        if (!tab) return false;
+        session.current = tab;
+        return true;
+      }
       if (opensDeviceCapture(current.mode)) {
         const neural = startNeuralCapture(current, live, setDevices);
         session.current = neural;

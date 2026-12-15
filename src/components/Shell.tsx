@@ -25,6 +25,7 @@ export function Shell({ children }: { children: ReactNode }) {
             <NavLink to="/host">Live Event</NavLink>
             <NavLink to="/listen">Headphones</NavLink>
             <NavLink to="/interpret">1-on-1</NavLink>
+            <NavLink to="/zoom">Zoom</NavLink>
           </nav>
         )}
         <p

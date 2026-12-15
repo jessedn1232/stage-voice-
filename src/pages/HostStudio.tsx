@@ -1,6 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { langDir, langNative, languageOptionLabel, speechTag, type LangCode } from "@shared/languages";
+import {
+  TAB_AUDIO_LIMIT,
+  tabAudioBlockedMessage,
+  tabAudioSupport,
+  zoomChatMessage,
+  type AudioSource,
+} from "@shared/tabAudio";
 import { demoPhrase } from "@shared/phrasebook";
 import { isCustomRoomCode, normalizeRoomCode } from "@shared/rooms";
 import type { WireSegment } from "@shared/wire";
@@ -20,6 +27,7 @@ import { hostHeaders, hostSecret, rememberedRoomCode, startHostRoom } from "../l
 import { joinUrl, qrDataUrl } from "../lib/qr";
 import { roomShare } from "../lib/share";
 import { unlockAudioSync } from "../lib/speaker";
+import { preloadTabModel } from "../lib/tabWhisper";
 
 export function HostStudio() {
   const params = useParams();
@@ -49,6 +57,9 @@ export function HostStudio() {
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState("");
   const [micOn, setMicOn] = useState(false);
+  const [audioSource, setAudioSource] = useState<AudioSource>("mic");
+  const [modelStatus, setModelStatus] = useState("");
+  const [chatCopied, setChatCopied] = useState(false);
   const [deviceId, setDeviceId] = useState("");
   const [interim, setInterim] = useState("");
   const [level, setLevel] = useState(0);
@@ -126,12 +137,15 @@ export function HostStudio() {
   const { devices, start: startCapture } = useCapture({
     active: Boolean(code) && micOn && !paused,
     mode,
+    source: audioSource,
     deviceId,
     sourceLang,
     onInterim: setInterim,
     onLevel: setLevel,
     onHearing: setHearing,
     onError: setError,
+    onStopped: () => setMicOn(false),
+    onModel: setModelStatus,
     onPhraseText: (text) => {
       void broadcastText(text).catch((cause: unknown) => {
         setError(cause instanceof Error ? cause.message : "Could not broadcast that line.");
@@ -183,7 +197,7 @@ export function HostStudio() {
 
   async function sendManual(text: string) {
     if (mutedRef.current) {
-      setError("Microphone muted. Unmute to send a line.");
+      setError(audioSource === "tab" ? "Zoom audio muted. Unmute to send a line." : "Microphone muted. Unmute to send a line.");
       return;
     }
     setBusy(true);
@@ -258,6 +272,17 @@ export function HostStudio() {
     }
   }
 
+  async function copyZoomChat() {
+    if (!code) return;
+    try {
+      await navigator.clipboard.writeText(zoomChatMessage(joinUrl(code)));
+      setChatCopied(true);
+      window.setTimeout(() => setChatCopied(false), 1600);
+    } catch {
+      setError("Select the Zoom message and copy it.");
+    }
+  }
+
   if (!code) {
     return (
       <section className="empty-studio">
@@ -321,6 +346,7 @@ export function HostStudio() {
 
   const lines = [...(room?.segments ?? [])].reverse();
   const link = joinUrl(code);
+  const tabSupport = tabAudioSupport(navigator.userAgent);
 
   return (
     <div className="studio">
@@ -352,15 +378,34 @@ export function HostStudio() {
             <button type="button" className="btn green" data-testid="show-qr" onClick={() => setStage(true)}>
               Show QR on Stage
             </button>
+            <Link className="btn ghost" to="/zoom">
+              Zoom setup
+            </Link>
+          </div>
+          <div className="zoom-chat">
+            <label htmlFor="zoom-chat-message">Message for Zoom chat</label>
+            <textarea
+              id="zoom-chat-message"
+              data-testid="zoom-chat-message"
+              readOnly
+              rows={4}
+              spellCheck={false}
+              value={zoomChatMessage(link)}
+            />
+            <div className="row">
+              <button type="button" className="btn ghost" data-testid="copy-zoom-chat" onClick={() => void copyZoomChat()}>
+                {chatCopied ? "Copied" : "Copy for Zoom Chat"}
+              </button>
+            </div>
           </div>
         </div>
 
         <LanguagePair
           source={sourceLang}
           target={targetLang}
-          onChange={(source, target) => {
-            if (micOn) startCapture({ sourceLang: source, mode });
-            void updateLanguages(source, target);
+          onChange={(nextSource, nextTarget) => {
+            if (micOn && audioSource === "mic") startCapture({ sourceLang: nextSource, mode });
+            void updateLanguages(nextSource, nextTarget);
           }}
         />
         <p className="pair-note">Audience default. Each listener can switch to any language on their phone.</p>
@@ -368,16 +413,86 @@ export function HostStudio() {
         <div className="mic-box">
           <div className="mic-head">
             <h2>
-              {paused ? "Paused" : muted ? "Muted" : micOn ? (hearing ? "Hearing" : "Microphone live") : "Microphone"}
+              {paused
+                ? "Paused"
+                : muted
+                  ? "Muted"
+                  : micOn
+                    ? hearing
+                      ? audioSource === "tab"
+                        ? "Hearing Zoom"
+                        : "Hearing"
+                      : audioSource === "tab"
+                        ? "Zoom audio live"
+                        : "Microphone live"
+                    : audioSource === "tab"
+                      ? "Zoom / tab audio"
+                      : "Microphone"}
             </h2>
             <p data-testid="capture-mode">
-              {mode === "neural"
-                ? "Neural transcription uses the selected microphone, interface, or Zoom device."
-                : "The speech recognizer listens in the browser. Words appear here as you speak, then go out as a translation."}
+              {audioSource === "tab"
+                ? TAB_AUDIO_LIMIT
+                : mode === "neural"
+                  ? "Neural transcription uses the selected microphone, interface, or Zoom device."
+                  : "The speech recognizer listens in the browser. Words appear here as you speak, then go out as a translation."}
             </p>
           </div>
+          <fieldset className="source-picker" data-testid="audio-source">
+            <legend>Audio source</legend>
+            <div className="source-options">
+              <label className={audioSource === "mic" ? "on" : undefined}>
+                <input
+                  type="radio"
+                  name="audio-source"
+                  value="mic"
+                  data-testid="source-mic"
+                  checked={audioSource === "mic"}
+                  onChange={() => {
+                    setAudioSource("mic");
+                    setMicOn(false);
+                    setModelStatus("");
+                    setError("");
+                  }}
+                />
+                Microphone
+              </label>
+              <label className={audioSource === "tab" ? "on" : undefined}>
+                <input
+                  type="radio"
+                  name="audio-source"
+                  value="tab"
+                  data-testid="source-tab"
+                  checked={audioSource === "tab"}
+                  onChange={() => {
+                    setAudioSource("tab");
+                    setMicOn(false);
+                    setError("");
+                    if (tabAudioSupport(navigator.userAgent) !== "ok") {
+                      setModelStatus("");
+                      return;
+                    }
+                    void preloadTabModel(setModelStatus).catch((cause: unknown) => {
+                      setModelStatus("");
+                      setError(cause instanceof Error ? cause.message : "The free speech model could not load. The microphone still works.");
+                    });
+                  }}
+                />
+                Zoom / tab audio
+              </label>
+            </div>
+          </fieldset>
           <LevelMeter level={micOn && !paused ? level : 0} />
-          {mode === "neural" ? (
+          {audioSource === "tab" && tabSupport !== "ok" ? (
+            <p className="banner" data-testid="tab-audio-unsupported">
+              {tabAudioBlockedMessage(tabSupport)}
+            </p>
+          ) : null}
+          {audioSource === "tab" && modelStatus ? (
+            <p className="model-status" data-testid="model-status">
+              {modelStatus}
+            </p>
+          ) : null}
+          {mode === "neural" && audioSource === "mic" ? (
             <label className="device">
               <span>Input</span>
               <select
@@ -405,7 +520,7 @@ export function HostStudio() {
               className="btn green"
               data-testid="mic-toggle"
               aria-pressed={micOn}
-              disabled={paused}
+              disabled={paused || (audioSource === "tab" && tabSupport !== "ok")}
               onClick={() => {
                 unlockAudioSync();
                 setError("");
@@ -413,10 +528,15 @@ export function HostStudio() {
                   setMicOn(false);
                   return;
                 }
-                if (startCapture({ mode, sourceLang, deviceId })) setMicOn(true);
+                const support = tabAudioSupport(navigator.userAgent);
+                if (audioSource === "tab" && support !== "ok") {
+                  setError(tabAudioBlockedMessage(support));
+                  return;
+                }
+                if (startCapture({ mode, sourceLang, deviceId, source: audioSource })) setMicOn(true);
               }}
             >
-              {micOn ? "Stop Microphone" : "Enable Microphone"}
+              {audioSource === "tab" ? (micOn ? "Stop Zoom Audio" : "Share Zoom Tab") : micOn ? "Stop Microphone" : "Enable Microphone"}
             </button>
             <button type="button" className="btn ghost" data-testid="pause-toggle" onClick={() => void togglePause()}>
               {paused ? "Resume Broadcast" : "Pause Broadcast"}
@@ -432,7 +552,13 @@ export function HostStudio() {
                 setMuted(mutedRef.current);
               }}
             >
-              {muted ? "Unmute Microphone" : "Mute Microphone"}
+              {audioSource === "tab"
+                ? muted
+                  ? "Unmute Zoom Audio"
+                  : "Mute Zoom Audio"
+                : muted
+                  ? "Unmute Microphone"
+                  : "Mute Microphone"}
             </button>
           </div>
           {interim ? (
@@ -478,8 +604,15 @@ export function HostStudio() {
           </div>
         </form>
 
-        {paused ? <p className="banner">Paused. The audience will not receive new lines.</p> : null}
-        {muted && !paused ? <p className="banner">Microphone muted. New lines stay on this device.</p> : null}
+        {paused ? (
+          <p className="banner">
+            Paused. The audience will not receive new lines.
+            {audioSource === "tab" ? " Share the Zoom tab again after you resume." : ""}
+          </p>
+        ) : null}
+        {muted && !paused ? (
+          <p className="banner">{audioSource === "tab" ? "Zoom audio muted. New lines stay on this device." : "Microphone muted. New lines stay on this device."}</p>
+        ) : null}
         {error ? (
           <p className="banner" data-testid="broadcast-error">
             {error}

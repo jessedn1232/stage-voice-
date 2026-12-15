@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { LANGS } from "@shared/languages";
 import { isRoomCode, normalizeRoomCode } from "@shared/rooms";
 import { ShareButton } from "../components/ShareButton";
@@ -37,6 +37,9 @@ export function Landing() {
       <p className="lede">
         {LANGS.length} languages, including Hungarian, Arabic, and Mandarin. Start a room, put the QR on the projector or in a Zoom share, and every phone plays the language that listener picked.
         The same translator sits on one device when the conversation is face to face.
+      </p>
+      <p className="zoom-landing">
+        <Link to="/zoom">Using Zoom?</Link> Open the setup guide — paste the listen link in chat, or translate a Zoom tab.
       </p>
       <ul className="trust">
         <li>{LANGS.length} languages</li>
