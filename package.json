@@ -10,7 +10,8 @@
     "typecheck": "tsc -p tsconfig.app.json --noEmit && tsc -p tsconfig.server.json --noEmit",
     "check": "npm run typecheck && npm test && npm run build",
     "loadtest": "tsx scripts/loadtest.ts",
-    "loadtest:live": "tsx scripts/loadtest.ts --live"
+    "loadtest:live": "tsx scripts/loadtest.ts --live",
+    "e2e": "node e2e/run.mjs"
   },
   "engines": {
     "node": ">=20"
@@ -34,6 +35,7 @@
     "@types/ws": "^8.5.13",
     "@vitejs/plugin-react": "^4.3.4",
     "concurrently": "^9.1.0",
+    "playwright-core": "^1.49.1",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
     "vite": "^6.0.6",

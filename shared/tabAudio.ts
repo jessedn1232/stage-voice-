@@ -113,6 +113,11 @@ export function missingTabAudio(audioTracks: number): boolean {
   return audioTracks < 1;
 }
 
+/** Stop sharing ends every track. The ended event is not always delivered. */
+export function shareTracksEnded(tracks: { readyState?: string }[]): boolean {
+  return tracks.length > 0 && tracks.every((track) => track.readyState === "ended");
+}
+
 export function tabShareErrorMessage(name: string): string {
   if (name === "NotAllowedError" || name === "AbortError") {
     return "Share was cancelled, so Zoom audio did not start.";

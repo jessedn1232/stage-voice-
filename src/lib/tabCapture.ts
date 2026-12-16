@@ -10,6 +10,7 @@ import {
   downmixChannels,
   levelFromRms,
   missingTabAudio,
+  shareTracksEnded,
   resampleLinear,
   rmsFloat,
   shouldTranscribe,
@@ -120,11 +121,20 @@ export function startTabAudioCapture(handlers: TabCaptureHandlers): { stop: () =
         fail(TAB_AUDIO_MISSING);
         return;
       }
+      const shareEnded = () => {
+        if (!closed) fail(TAB_AUDIO_ENDED);
+      };
       for (const track of opened.getTracks()) {
-        track.addEventListener("ended", () => {
-          if (!closed) fail(TAB_AUDIO_ENDED);
-        });
+        track.addEventListener("ended", shareEnded);
       }
+      // Chrome's Stop sharing sets readyState to "ended". Some capture tracks
+      // do that without delivering the ended event, which left the booth on
+      // "Zoom audio live" after the share was already gone.
+      const watch = window.setInterval(() => {
+        const tracks = stream?.getTracks() ?? [];
+        if (shareTracksEnded(tracks)) shareEnded();
+      }, 300);
+      cleaners.push(() => window.clearInterval(watch));
 
       video = document.createElement("video");
       video.muted = true;
