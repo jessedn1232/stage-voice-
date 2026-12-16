@@ -6,3 +6,4 @@ dist-server
 .DS_Store
 coverage
 .vite
+e2e/output

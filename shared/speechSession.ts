@@ -26,7 +26,8 @@ export function speechErrorMessage(code: string): { message: string; fatal: bool
       };
     case "audio-capture":
       return {
-        message: "No microphone was captured. Close other apps using the mic, then tap it again.",
+        message:
+          "No microphone was captured. Close other apps using the mic, including Zoom, then tap it again. If the meeting itself is what you need to translate, choose Zoom / tab audio.",
         fatal: true,
       };
     case "no-speech":
@@ -76,6 +77,8 @@ export interface SpeechSessionHandlers {
   onPhrase: (text: string) => void;
   onError: (message: string) => void;
   onHearing: (hearing: boolean) => void;
+  /** Fatal errors stop the session. The caller must turn the mic control off. */
+  onFatal?: () => void;
 }
 
 function readResults(event: SpeechResultEvent): { finals: string; interim: string } {
@@ -143,6 +146,7 @@ export function openSpeechSession(
   };
 
   rec.onresult = (event) => {
+    if (stopped || held) return;
     last = readResults(event);
     const raw = last.interim.replace(/\s+/g, " ").trim();
     if (raw) {
@@ -157,6 +161,7 @@ export function openSpeechSession(
     if (!info) return;
     if (info.fatal) stopped = true;
     handlers.onError(info.message);
+    if (info.fatal) handlers.onFatal?.();
   };
 
   const restart = () => {
@@ -180,7 +185,10 @@ export function openSpeechSession(
   };
 
   rec.onend = () => {
-    if (!held) apply(true);
+    // A fatal error has already reported itself. Do not flush a phrase or
+    // clear the message by treating that end as a normal pause.
+    if (stopped || held) return;
+    apply(true);
     restart();
   };
 
@@ -193,7 +201,9 @@ export function openSpeechSession(
     start() {
       try {
         rec.start();
-        return true;
+        // A fatal error can fire inside start() itself. Do not report success
+        // or the mic control stays on after recognition has already stopped.
+        return !stopped;
       } catch {
         if (!restarting) handlers.onError("Could not start speech recognition. Tap the microphone again.");
         return false;

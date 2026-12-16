@@ -15,6 +15,7 @@ import {
   levelFromRms,
   mergeFloat32,
   missingTabAudio,
+  shareTracksEnded,
   normalizeWhisperText,
   resampleLinear,
   rmsFloat,
@@ -64,6 +65,9 @@ describe("zoom tab audio", () => {
     expect(countLiveAudioTracks([{ kind: "audio", readyState: "live" }])).toBe(1);
     expect(missingTabAudio(0)).toBe(true);
     expect(missingTabAudio(1)).toBe(false);
+    expect(shareTracksEnded([])).toBe(false);
+    expect(shareTracksEnded([{ readyState: "live" }])).toBe(false);
+    expect(shareTracksEnded([{ readyState: "ended" }, { readyState: "ended" }])).toBe(true);
     expect(TAB_AUDIO_MISSING).toMatch(/Share tab audio/);
     expect(TAB_AUDIO_ENDED).toMatch(/stopped/i);
     expect(tabShareErrorMessage("NotAllowedError")).toMatch(/cancelled/i);
