@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { LANGS, languageOptionLabel } from "@shared/languages";
+import { LANGS, languageSelectLabel } from "@shared/languages";
 
 export function TranscriptDownload({ code }: { code: string }) {
   const [lang, setLang] = useState("original");
@@ -10,7 +10,7 @@ export function TranscriptDownload({ code }: { code: string }) {
     <section className="transcript-box">
       <h2>Transcript</h2>
       <p className="pair-note">
-        Transcripts stay in memory on this server. They vanish if the room ends or the server restarts.
+        Saved for this event. Download it before the room closes.
       </p>
       <div className="row">
         <label className="device">
@@ -19,7 +19,7 @@ export function TranscriptDownload({ code }: { code: string }) {
             <option value="original">Original language</option>
             {LANGS.map((item) => (
               <option key={item.code} value={item.code}>
-                {languageOptionLabel(item.code)}
+                {languageSelectLabel(item.code)}
               </option>
             ))}
           </select>

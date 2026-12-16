@@ -1,4 +1,14 @@
-import { LANGS, coercePair, languageOptionLabel, type LangCode } from "@shared/languages";
+import { LANGS, coercePair, langNative, languageSelectLabel, speechTag, type LangCode } from "@shared/languages";
+
+function NativeCaption({ code }: { code: LangCode }) {
+  const native = langNative(code);
+  const same = LANGS.some((lang) => lang.code === code && lang.native.toLowerCase() === lang.label.toLowerCase());
+  return (
+    <span className="lang-native" lang={speechTag(code)}>
+      {same ? "\u00a0" : native}
+    </span>
+  );
+}
 
 export function LanguagePair({
   source,
@@ -12,8 +22,9 @@ export function LanguagePair({
   id?: string;
 }) {
   return (
-    <div className="lang-pair">
-      <label>
+    <div className="lang-field">
+      <div className="lang-pair">
+        <label>
         <span>Spoken</span>
         <select
           aria-label="Spoken language"
@@ -28,12 +39,13 @@ export function LanguagePair({
         >
           {LANGS.map((lang) => (
             <option key={lang.code} value={lang.code}>
-              {languageOptionLabel(lang.code)}
+              {languageSelectLabel(lang.code)}
             </option>
           ))}
         </select>
-      </label>
-      <button
+        <NativeCaption code={source} />
+        </label>
+        <button
         type="button"
         className="flip"
         data-testid="flip-direction"
@@ -50,8 +62,8 @@ export function LanguagePair({
             strokeLinejoin="round"
           />
         </svg>
-      </button>
-      <label>
+        </button>
+        <label>
         <span>Heard</span>
         <select
           aria-label="Heard language"
@@ -66,11 +78,13 @@ export function LanguagePair({
         >
           {LANGS.map((lang) => (
             <option key={lang.code} value={lang.code}>
-              {languageOptionLabel(lang.code)}
+              {languageSelectLabel(lang.code)}
             </option>
           ))}
         </select>
-      </label>
+        <NativeCaption code={target} />
+        </label>
+      </div>
     </div>
   );
 }

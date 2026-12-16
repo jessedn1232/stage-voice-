@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { LANGS, coercePair, flipPair, langDir, langNative, languageOptionLabel, speechTag, translateCode } from "../shared/languages";
+import { LANGS, coercePair, flipPair, langDir, langNative, languageOptionLabel, languageSelectLabel, speechTag, translateCode } from "../shared/languages";
 
 describe("supported languages", () => {
   it("offers sixteen languages with native names", () => {
@@ -35,6 +35,17 @@ describe("supported languages", () => {
     expect(languageOptionLabel("hu")).toBe("🇭🇺 Hungarian · Magyar");
     expect(languageOptionLabel("zh")).toBe("🇨🇳 Chinese · 中文");
     expect(languageOptionLabel("ar")).toBe("🇸🇦 Arabic · العربية");
+  });
+
+  it("uses a short select label so the closed control is not clipped", () => {
+    for (const lang of LANGS) {
+      const label = languageSelectLabel(lang.code);
+      expect(label).toBe(`${lang.flag} ${lang.label}`);
+      expect(label).not.toContain("·");
+      expect([...label].length).toBeLessThanOrEqual(14);
+    }
+    expect(languageSelectLabel("hu")).toBe("🇭🇺 Hungarian");
+    expect(languageSelectLabel("pt")).toBe("🇧🇷 Portuguese");
   });
 
   it("marks Arabic as right to left and sends Mandarin and Brazilian Portuguese codes", () => {

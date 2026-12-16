@@ -118,15 +118,15 @@ export function Landing() {
       <ol className="steps">
         <li>
           <strong>01</strong>
-          <span>Host starts the room and chooses the speaking language and the audience default. Vital Health terms stay protected.</span>
+          <span>Set up the event. Name it, choose the languages, and pick the microphone or a Zoom tab.</span>
         </li>
         <li>
           <strong>02</strong>
-          <span>Show the QR on the projector, or share that full-screen view in Zoom.</span>
+          <span>Invite the audience with the QR code, or paste the listen link into Zoom chat.</span>
         </li>
         <li>
           <strong>03</strong>
-          <span>Listeners pick their language and tap once. Captions and the AI voice follow that choice.</span>
+          <span>Go live. Pause or mute any time. Each phone plays the language that listener picked.</span>
         </li>
       </ol>
     </div>

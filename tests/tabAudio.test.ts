@@ -20,6 +20,9 @@ import {
   resampleLinear,
   rmsFloat,
   shouldTranscribe,
+  HOST_MIC_SUMMARY,
+  HOST_TAB_SUMMARY,
+  hostCaptureCopy,
   tabAudioBlockedMessage,
   tabAudioSupport,
   tabAudioSupported,
@@ -74,6 +77,15 @@ describe("zoom tab audio", () => {
     expect(TAB_AUDIO_LIMIT).toMatch(/Whisper Tiny/);
     expect(TAB_AUDIO_LIMIT).toMatch(/Safari/);
     expect(TAB_AUDIO_LIMIT).toMatch(/Firefox/);
+    expect(HOST_TAB_SUMMARY).not.toMatch(/Whisper|40 MB|Safari|Firefox/);
+    expect(HOST_MIC_SUMMARY.length).toBeLessThan(90);
+    const tab = hostCaptureCopy("tab", "browser");
+    expect(tab.summary).toBe(HOST_TAB_SUMMARY);
+    expect(tab.help).toBe(TAB_AUDIO_LIMIT);
+    const mic = hostCaptureCopy("mic", "browser");
+    expect(mic.summary).toBe(HOST_MIC_SUMMARY);
+    expect(mic.help).not.toMatch(/Whisper Tiny/);
+    expect(hostCaptureCopy("mic", "neural").summary).not.toBe(mic.summary);
   });
 
   it("keeps the microphone path and never sends tab audio to a paid transcriber", () => {
