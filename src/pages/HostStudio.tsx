@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
-import { langDir, langNative, languageOptionLabel, speechTag, type LangCode } from "@shared/languages";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
+import { langDir, langLabel, langNative, speechTag, type LangCode } from "@shared/languages";
 import {
-  TAB_AUDIO_LIMIT,
+  hostCaptureCopy,
   tabAudioBlockedMessage,
   tabAudioSupport,
   zoomChatMessage,
@@ -29,9 +29,15 @@ import { roomShare } from "../lib/share";
 import { unlockAudioSync } from "../lib/speaker";
 import { preloadTabModel } from "../lib/tabWhisper";
 
+function audioSourceFromState(state: unknown): AudioSource {
+  if (!state || typeof state !== "object" || !("audioSource" in state)) return "mic";
+  return (state as { audioSource?: unknown }).audioSource === "tab" ? "tab" : "mic";
+}
+
 export function HostStudio() {
   const params = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const code = params.code ? normalizeRoomCode(params.code) : null;
   const custom = Boolean(code && isCustomRoomCode(code));
   const [ready, setReady] = useState(!custom);
@@ -57,7 +63,10 @@ export function HostStudio() {
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState("");
   const [micOn, setMicOn] = useState(false);
-  const [audioSource, setAudioSource] = useState<AudioSource>("mic");
+  const [audioSource, setAudioSource] = useState<AudioSource>(() => audioSourceFromState(location.state));
+  const [draftSource, setDraftSource] = useState<LangCode>("en");
+  const [draftTarget, setDraftTarget] = useState<LangCode>("hu");
+  const [setupOpen, setSetupOpen] = useState(true);
   const [modelStatus, setModelStatus] = useState("");
   const [chatCopied, setChatCopied] = useState(false);
   const [deviceId, setDeviceId] = useState("");
@@ -71,6 +80,30 @@ export function HostStudio() {
   const sourceLang = room?.sourceLang ?? "en";
   const targetLang = room?.targetLang ?? "hu";
   const paused = room?.paused ?? false;
+  const broadcasting = micOn || paused;
+
+  useEffect(() => {
+    setSetupOpen(!broadcasting);
+  }, [broadcasting]);
+
+  useEffect(() => {
+    if (audioSource !== "tab") return;
+    if (tabAudioSupport(navigator.userAgent) !== "ok") {
+      setModelStatus("");
+      return;
+    }
+    let cancel = false;
+    void preloadTabModel((status) => {
+      if (!cancel) setModelStatus(status);
+    }).catch((cause: unknown) => {
+      if (cancel) return;
+      setModelStatus("");
+      setError(cause instanceof Error ? cause.message : "The free speech model could not load. The microphone still works.");
+    });
+    return () => {
+      cancel = true;
+    };
+  }, [audioSource]);
 
   useEffect(() => {
     if (!room || termsReady) return;
@@ -160,8 +193,13 @@ export function HostStudio() {
     setCreating(true);
     setError("");
     try {
-      const created = await startHostRoom({ code: roomName, glossary: loadGlossary() });
-      navigate(`/host/${created.code}`);
+      const created = await startHostRoom({
+        code: roomName,
+        glossary: loadGlossary(),
+        sourceLang: draftSource,
+        targetLang: draftTarget,
+      });
+      navigate(`/host/${created.code}`, { state: { audioSource } });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not start the session.");
       setCreating(false);
@@ -284,36 +322,74 @@ export function HostStudio() {
   }
 
   if (!code) {
+    const preview = hostCaptureCopy(audioSource, mode);
     return (
-      <section className="empty-studio">
-        <p className="eyebrow">Host studio</p>
-        <h1>Open a live room</h1>
-        <p className="lede">The audience joins with a code. You can test the whole path with the demo phrase before anyone scans.</p>
-        <label className="device">
-          <span>Permanent room name</span>
-          <input
-            data-testid="custom-room"
-            value={roomName}
-            onChange={(event) => setRoomName(event.target.value.toLowerCase())}
-            placeholder="vital-team"
-            aria-label="Permanent room name"
-            maxLength={32}
-            autoCapitalize="none"
+      <div className="studio start-only">
+        <div className="host-steps">
+          <p className="eyebrow">Live event</p>
+          <h1 className="studio-title">Host the event</h1>
+          <HostStepper current={1} />
+        </div>
+        <section className="step-card host-setup" aria-labelledby="setup-title">
+          <StepHead n={1} title="Set up the event" id="setup-title" />
+          <label className="device">
+            <span>Event name</span>
+            <input
+              data-testid="custom-room"
+              value={roomName}
+              onChange={(event) => setRoomName(event.target.value.toLowerCase())}
+              placeholder="vital-team"
+              aria-label="Permanent room name"
+              maxLength={32}
+              autoCapitalize="none"
+            />
+          </label>
+          <p className="pair-note">Leave this blank for a one-time code. A name like vital-team keeps the same link and QR.</p>
+          <LanguagePair
+            source={draftSource}
+            target={draftTarget}
+            onChange={(nextSource, nextTarget) => {
+              setDraftSource(nextSource);
+              setDraftTarget(nextTarget);
+            }}
           />
-        </label>
-        <p className="pair-note">Leave this blank for a one-time code. A name like vital-team keeps the same join link and QR.</p>
-        <button type="button" className="btn primary xl" data-testid="start-session" disabled={creating} onClick={() => void startRoom()}>
-          {creating ? "Opening the Room…" : <>Start Live Session <span className="arrow" aria-hidden="true">→</span></>}
-        </button>
-        {error ? <p className="banner">{error}</p> : null}
-      </section>
+          <p className="pair-note">Listeners can switch to any language on their own phone.</p>
+          <SourcePicker
+            value={audioSource}
+            onMic={() => {
+              setAudioSource("mic");
+              setModelStatus("");
+              setError("");
+            }}
+            onTab={() => {
+              setAudioSource("tab");
+              setError("");
+            }}
+          />
+          <CaptureHelp summary={preview.summary} help={preview.help} />
+          <button type="button" className="btn primary xl" data-testid="start-session" disabled={creating} onClick={() => void startRoom()}>
+            {creating ? "Opening the Room…" : <>Start Live Session <span className="arrow" aria-hidden="true">→</span></>}
+          </button>
+          {error ? <p className="banner">{error}</p> : null}
+        </section>
+        <aside className="host-aside">
+          <section className="step-card" aria-labelledby="invite-preview">
+            <StepHead n={2} title="Invite the audience" id="invite-preview" />
+            <p className="pair-note">After you start, a QR code, a join link, and a Zoom chat message show up here.</p>
+          </section>
+          <section className="step-card" aria-labelledby="live-preview">
+            <StepHead n={3} title="Go live" id="live-preview" />
+            <p className="pair-note">Turn on the microphone, or share the Zoom tab, when people have joined. You can pause or mute at any time.</p>
+          </section>
+        </aside>
+      </div>
     );
   }
 
   if (conflict) {
     return (
       <section className="empty-studio">
-        <h1>Room already live</h1>
+        <h1 className="studio-title">Room already live</h1>
         <p className="banner" data-testid="room-conflict">
           {conflict}
         </p>
@@ -327,7 +403,7 @@ export function HostStudio() {
   if (custom && !ready) {
     return (
       <section className="empty-studio">
-        <h1>{error ? "Could not open the room" : "Opening the room…"}</h1>
+        <h1 className="studio-title">{error ? "Could not open the room" : "Opening the room…"}</h1>
         {error ? <p className="banner">{error}</p> : null}
       </section>
     );
@@ -336,7 +412,7 @@ export function HostStudio() {
   if (missing) {
     return (
       <section className="empty-studio">
-        <h1>This room is not active</h1>
+        <h1 className="studio-title">This room is not active</h1>
         <button type="button" className="btn primary" onClick={() => navigate("/host")}>
           Start a New Session <span className="arrow" aria-hidden="true">→</span>
         </button>
@@ -347,202 +423,210 @@ export function HostStudio() {
   const lines = [...(room?.segments ?? [])].reverse();
   const link = joinUrl(code);
   const tabSupport = tabAudioSupport(navigator.userAgent);
+  const captureCopy = hostCaptureCopy(audioSource, mode);
+  const goLabel =
+    audioSource === "tab" ? (micOn ? "Stop Zoom Audio" : "Share Zoom Tab") : micOn ? "Stop Microphone" : "Enable Microphone";
+  const muteLabel =
+    audioSource === "tab"
+      ? muted
+        ? "Unmute Zoom Audio"
+        : "Mute Zoom Audio"
+      : muted
+        ? "Unmute Microphone"
+        : "Mute Microphone";
+  const sourcePicker = (
+    <SourcePicker
+      value={audioSource}
+      onMic={() => {
+        setAudioSource("mic");
+        setMicOn(false);
+        setModelStatus("");
+        setError("");
+      }}
+      onTab={() => {
+        setAudioSource("tab");
+        setMicOn(false);
+        setError("");
+      }}
+    />
+  );
 
-  return (
-    <div className="studio">
-      <section className="booth">
-        <div className="code-block">
-          <p className="eyebrow">Room</p>
-          <p className={custom ? "room-code slug" : "room-code"} data-testid="room-code">
-            {code}
+  const setupCard = (
+    <section className="step-card host-setup" aria-labelledby="setup-title">
+      <div className="step-head">
+        <span className="step-num" aria-hidden="true">
+          1
+        </span>
+        <div className="step-heading">
+          <h2 id="setup-title">Set up the event</h2>
+          <p className="step-summary">
+            {langLabel(sourceLang)} to {langLabel(targetLang)} · {audioSource === "tab" ? "Zoom tab" : "Microphone"}
           </p>
-          <p className="count" data-testid="listener-count">
-            <strong>{room?.listenerCount ?? 0}</strong> listening
-            <span className={connected ? "dot on" : "dot"} />
-            {status === "live" ? "Live" : status === "reconnecting" ? "Reconnecting" : "Connecting"}
-          </p>
-          <p className="lang-tally" data-testid="listener-languages">
-            {(room?.byLanguage ?? []).length === 0
-              ? "Languages appear as people join"
-              : (room?.byLanguage ?? []).map((item) => `${langNative(item.lang)} ${item.count}`).join(" · ")}
-          </p>
-          <div className="qr-share">
-            {qr ? <img className="qr" data-testid="qr-image" src={qr} alt={`QR code to join room ${code}`} /> : <div className="qr skeleton" />}
-            <ShareButton label="Share join link" testId="share-join" payload={() => roomShare(window.location.origin, code)} />
-          </div>
-          <p className="join-link">{link}</p>
-          <div className="row">
-            <button type="button" className="btn ghost" onClick={() => void copyLink()}>
-              {copied ? "Copied" : "Copy Join Link"}
-            </button>
-            <button type="button" className="btn green" data-testid="show-qr" onClick={() => setStage(true)}>
-              Show QR on Stage
-            </button>
-            <Link className="btn ghost" to="/zoom">
-              Zoom setup
-            </Link>
-          </div>
-          <div className="zoom-chat">
-            <label htmlFor="zoom-chat-message">Message for Zoom chat</label>
-            <textarea
-              id="zoom-chat-message"
-              data-testid="zoom-chat-message"
-              readOnly
-              rows={4}
-              spellCheck={false}
-              value={zoomChatMessage(link)}
-            />
-            <div className="row">
-              <button type="button" className="btn ghost" data-testid="copy-zoom-chat" onClick={() => void copyZoomChat()}>
-                {chatCopied ? "Copied" : "Copy for Zoom Chat"}
-              </button>
-            </div>
-          </div>
         </div>
+        <button
+          type="button"
+          className="btn ghost"
+          data-testid="setup-toggle"
+          aria-expanded={setupOpen}
+          aria-controls="setup-panel"
+          onClick={() => setSetupOpen((open) => !open)}
+        >
+          {setupOpen ? "Done" : "Edit setup"}
+        </button>
+      </div>
+      {setupOpen ? (
+        <div id="setup-panel" className="setup-panel">
+          <p className="pair-note">
+            Room {code}. {custom ? "This name keeps the same join link next time." : "This code works for this event."}
+          </p>
+          <LanguagePair
+            source={sourceLang}
+            target={targetLang}
+            onChange={(nextSource, nextTarget) => {
+              if (micOn && audioSource === "mic") startCapture({ sourceLang: nextSource, mode });
+              void updateLanguages(nextSource, nextTarget);
+            }}
+          />
+          <p className="pair-note">Listeners can switch to any language on their own phone.</p>
+          {setupOpen ? sourcePicker : null}
+          <GlossaryEditor terms={terms} onChange={(next) => void updateGlossary(next)} />
+        </div>
+      ) : null}
+    </section>
+  );
 
-        <LanguagePair
-          source={sourceLang}
-          target={targetLang}
-          onChange={(nextSource, nextTarget) => {
-            if (micOn && audioSource === "mic") startCapture({ sourceLang: nextSource, mode });
-            void updateLanguages(nextSource, nextTarget);
-          }}
-        />
-        <p className="pair-note">Audience default. Each listener can switch to any language on their phone.</p>
+  const inviteCard = (
+    <section className="step-card host-invite" aria-labelledby="invite-title">
+      <StepHead n={2} title="Invite the audience" id="invite-title" note="QR code, link, and Zoom chat." />
+      <p className="count" data-testid="listener-count">
+        <strong>{room?.listenerCount ?? 0}</strong> listening
+        <span className={connected ? "dot on" : "dot"} />
+        {status === "live" ? "Live" : status === "reconnecting" ? "Reconnecting" : "Connecting"}
+      </p>
+      <p className="lang-tally" data-testid="listener-languages">
+        {(room?.byLanguage ?? []).length === 0
+          ? "Languages appear as people join"
+          : (room?.byLanguage ?? []).map((item) => `${langNative(item.lang)} ${item.count}`).join(" · ")}
+      </p>
+      <div className="qr-share">
+        {qr ? <img className="qr" data-testid="qr-image" src={qr} alt={`QR code to join room ${code}`} /> : <div className="qr skeleton" />}
+        <ShareButton label="Share join link" testId="share-join" payload={() => roomShare(window.location.origin, code)} />
+      </div>
+      <p className="join-link">{link}</p>
+      <div className="row">
+        <button type="button" className="btn ghost" onClick={() => void copyLink()}>
+          {copied ? "Copied" : "Copy Join Link"}
+        </button>
+        <button type="button" className="btn green" data-testid="show-qr" onClick={() => setStage(true)}>
+          Show QR on Stage
+        </button>
+        <Link className="btn ghost" to="/zoom">
+          Zoom setup
+        </Link>
+      </div>
+      <div className="zoom-chat">
+        <label htmlFor="zoom-chat-message">Paste this in the Zoom chat</label>
+        <textarea id="zoom-chat-message" data-testid="zoom-chat-message" readOnly rows={6} spellCheck={false} value={zoomChatMessage(link)} />
+        <div className="row">
+          <button type="button" className="btn ghost" data-testid="copy-zoom-chat" onClick={() => void copyZoomChat()}>
+            {chatCopied ? "Copied" : "Copy for Zoom Chat"}
+          </button>
+        </div>
+      </div>
+    </section>
+  );
 
-        <div className="mic-box">
-          <div className="mic-head">
-            <h2>
-              {paused
-                ? "Paused"
-                : muted
-                  ? "Muted"
-                  : micOn
-                    ? hearing
-                      ? audioSource === "tab"
-                        ? "Hearing Zoom"
-                        : "Hearing"
-                      : audioSource === "tab"
-                        ? "Zoom audio live"
-                        : "Microphone live"
+  const liveCard = (
+    <section className={micOn && !paused ? "step-card host-live is-on" : "step-card host-live"} aria-labelledby="live-title">
+      <StepHead n={3} title="Go live" id="live-title" note={audioSource === "tab" ? "Zoom tab" : "Microphone"} />
+      <div className="mic-box">
+        <div className="mic-head">
+          <h2>
+            {paused
+              ? "Paused"
+              : muted
+                ? "Muted"
+                : micOn
+                  ? hearing
+                    ? audioSource === "tab"
+                      ? "Hearing Zoom"
+                      : "Hearing"
                     : audioSource === "tab"
-                      ? "Zoom / tab audio"
-                      : "Microphone"}
-            </h2>
-            <p data-testid="capture-mode">
-              {audioSource === "tab"
-                ? TAB_AUDIO_LIMIT
-                : mode === "neural"
-                  ? "Neural transcription uses the selected microphone, interface, or Zoom device."
-                  : "The speech recognizer listens in the browser. Words appear here as you speak, then go out as a translation."}
-            </p>
-            {error ? (
-              <p className="banner" data-testid="broadcast-error">
-                {error}
-              </p>
-            ) : null}
-          </div>
-          <fieldset className="source-picker" data-testid="audio-source">
-            <legend>Audio source</legend>
-            <div className="source-options">
-              <label className={audioSource === "mic" ? "on" : undefined}>
-                <input
-                  type="radio"
-                  name="audio-source"
-                  value="mic"
-                  data-testid="source-mic"
-                  checked={audioSource === "mic"}
-                  onChange={() => {
-                    setAudioSource("mic");
-                    setMicOn(false);
-                    setModelStatus("");
-                    setError("");
-                  }}
-                />
-                Microphone
-              </label>
-              <label className={audioSource === "tab" ? "on" : undefined}>
-                <input
-                  type="radio"
-                  name="audio-source"
-                  value="tab"
-                  data-testid="source-tab"
-                  checked={audioSource === "tab"}
-                  onChange={() => {
-                    setAudioSource("tab");
-                    setMicOn(false);
-                    setError("");
-                    if (tabAudioSupport(navigator.userAgent) !== "ok") {
-                      setModelStatus("");
-                      return;
-                    }
-                    void preloadTabModel(setModelStatus).catch((cause: unknown) => {
-                      setModelStatus("");
-                      setError(cause instanceof Error ? cause.message : "The free speech model could not load. The microphone still works.");
-                    });
-                  }}
-                />
-                Zoom / tab audio
-              </label>
-            </div>
-          </fieldset>
-          <LevelMeter level={micOn && !paused ? level : 0} />
-          {audioSource === "tab" && tabSupport !== "ok" ? (
-            <p className="banner" data-testid="tab-audio-unsupported">
-              {tabAudioBlockedMessage(tabSupport)}
+                      ? "Zoom audio live"
+                      : "Microphone live"
+                  : audioSource === "tab"
+                    ? "Zoom / tab audio"
+                    : "Microphone"}
+          </h2>
+          <CaptureHelp summary={captureCopy.summary} help={captureCopy.help} />
+          {error ? (
+            <p className="banner" data-testid="broadcast-error">
+              {error}
             </p>
           ) : null}
-          {audioSource === "tab" && modelStatus ? (
-            <p className="model-status" data-testid="model-status">
-              {modelStatus}
-            </p>
-          ) : null}
-          {mode === "neural" && audioSource === "mic" ? (
-            <label className="device">
-              <span>Input</span>
-              <select
-                data-testid="mic-device"
-                value={deviceId}
-                onChange={(event) => {
-                  const next = event.target.value;
-                  setDeviceId(next);
-                  if (micOn) startCapture({ deviceId: next, mode });
-                }}
-                disabled={!micOn}
-              >
-                <option value="">System default</option>
-                {devices.map((device) => (
-                  <option key={device.deviceId} value={device.deviceId}>
-                    {device.label || "Audio input"}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : null}
-          <div className="row">
-            <button
-              type="button"
-              className="btn green"
-              data-testid="mic-toggle"
-              aria-pressed={micOn}
-              disabled={paused || (audioSource === "tab" && tabSupport !== "ok")}
-              onClick={() => {
-                unlockAudioSync();
-                setError("");
-                if (micOn) {
-                  setMicOn(false);
-                  return;
-                }
-                const support = tabAudioSupport(navigator.userAgent);
-                if (audioSource === "tab" && support !== "ok") {
-                  setError(tabAudioBlockedMessage(support));
-                  return;
-                }
-                if (startCapture({ mode, sourceLang, deviceId, source: audioSource })) setMicOn(true);
+        </div>
+        <div className="level-block">
+          <span className="caption-kicker">Level</span>
+          <LevelMeter className="lg" level={micOn && !paused ? level : 0} />
+        </div>
+        {setupOpen ? null : sourcePicker}
+        {audioSource === "tab" && tabSupport !== "ok" ? (
+          <p className="banner" data-testid="tab-audio-unsupported">
+            {tabAudioBlockedMessage(tabSupport)}
+          </p>
+        ) : null}
+        {audioSource === "tab" && modelStatus ? (
+          <p className="model-status" data-testid="model-status">
+            {modelStatus}
+          </p>
+        ) : null}
+        {mode === "neural" && audioSource === "mic" ? (
+          <label className="device">
+            <span>Input</span>
+            <select
+              data-testid="mic-device"
+              value={deviceId}
+              onChange={(event) => {
+                const next = event.target.value;
+                setDeviceId(next);
+                if (micOn) startCapture({ deviceId: next, mode });
               }}
+              disabled={!micOn}
             >
-              {audioSource === "tab" ? (micOn ? "Stop Zoom Audio" : "Share Zoom Tab") : micOn ? "Stop Microphone" : "Enable Microphone"}
-            </button>
+              <option value="">System default</option>
+              {devices.map((device) => (
+                <option key={device.deviceId} value={device.deviceId}>
+                  {device.label || "Audio input"}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
+        <div className="live-actions">
+          <button
+            type="button"
+            className={micOn ? "btn green xl go-live is-on" : "btn green xl go-live"}
+            data-testid="mic-toggle"
+            aria-pressed={micOn}
+            disabled={paused || (audioSource === "tab" && tabSupport !== "ok")}
+            onClick={() => {
+              unlockAudioSync();
+              setError("");
+              if (micOn) {
+                setMicOn(false);
+                return;
+              }
+              const support = tabAudioSupport(navigator.userAgent);
+              if (audioSource === "tab" && support !== "ok") {
+                setError(tabAudioBlockedMessage(support));
+                return;
+              }
+              if (startCapture({ mode, sourceLang, deviceId, source: audioSource })) setMicOn(true);
+            }}
+          >
+            {goLabel}
+          </button>
+          <div className="live-secondary">
             <button type="button" className="btn ghost" data-testid="pause-toggle" onClick={() => void togglePause()}>
               {paused ? "Resume Broadcast" : "Pause Broadcast"}
             </button>
@@ -557,116 +641,230 @@ export function HostStudio() {
                 setMuted(mutedRef.current);
               }}
             >
-              {audioSource === "tab"
-                ? muted
-                  ? "Unmute Zoom Audio"
-                  : "Mute Zoom Audio"
-                : muted
-                  ? "Unmute Microphone"
-                  : "Mute Microphone"}
+              {muteLabel}
             </button>
           </div>
+        </div>
+        <div className="live-caption-box">
+          <p className="caption-kicker">Live caption</p>
           {interim ? (
             <p className="interim" data-testid="interim">
               {interim}
             </p>
-          ) : null}
+          ) : (
+            <p className="interim is-empty">Words you say show up here.</p>
+          )}
         </div>
-
-        <form
-          className="broadcast-box"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void sendManual(draft);
-          }}
-        >
-          <label htmlFor="manual">Broadcast a typed line</label>
-          <textarea
-            id="manual"
-            data-testid="manual-text"
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-            placeholder="Type what you would have said…"
-            rows={3}
-            disabled={paused}
-          />
-          <div className="row">
-            <button type="submit" className="btn ghost" disabled={paused || busy || !draft.trim()}>
-              Broadcast Text
-            </button>
-            <button
-              type="button"
-              className="btn green"
-              data-testid="send-demo"
-              disabled={paused || busy}
-              onClick={() => {
-                unlockAudioSync();
-                void sendManual(demoPhrase(sourceLang));
-              }}
-            >
-              {busy ? "Sending…" : "Send Demo Phrase"}
-            </button>
-          </div>
-        </form>
-
-        {paused ? (
-          <p className="banner">
-            Paused. The audience will not receive new lines.
-            {audioSource === "tab" ? " Share the Zoom tab again after you resume." : ""}
-          </p>
-        ) : null}
-        {muted && !paused ? (
-          <p className="banner">{audioSource === "tab" ? "Zoom audio muted. New lines stay on this device." : "Microphone muted. New lines stay on this device."}</p>
-        ) : null}
-
-        <GlossaryEditor terms={terms} onChange={(next) => void updateGlossary(next)} />
-      </section>
-
-      <section className="feed" aria-live="polite">
-        <header className="feed-head">
-          <h2>Live transcript</h2>
-          <p>
-            {languageOptionLabel(sourceLang)} → {languageOptionLabel(targetLang)}
-          </p>
-        </header>
-        {lines.length === 0 ? (
-          <p className="waiting">Translations land here. Send the demo phrase to test the headphone path before the room fills.</p>
-        ) : (
-          <ol className="lines">
-            {lines.map((segment) => (
-              <li key={segment.id} data-testid="transcript-line">
-                <p className="heard" dir={langDir(segment.targetLang)} lang={speechTag(segment.targetLang)}>
-                  {segment.translatedText}
-                </p>
-                <p className="spoken" dir={langDir(segment.sourceLang)} lang={speechTag(segment.sourceLang)}>
-                  {segment.sourceText}
-                </p>
-              </li>
-            ))}
-          </ol>
-        )}
-        <QuestionPanel code={code} hostLang={sourceLang} questions={room?.questions ?? []} />
-        <TranscriptDownload code={code} />
-      </section>
-
-      {stage && qr ? (
-        <div className="stage-modal" data-testid="qr-modal" role="dialog" aria-modal="true" aria-label="Room QR code">
-          <button type="button" className="stage-close" onClick={() => setStage(false)}>
-            Hide
+        {!setupOpen ? (
+          <button
+            type="button"
+            className="textish"
+            onClick={() => {
+              setSetupOpen(true);
+              window.requestAnimationFrame(() => {
+                document.getElementById("setup-title")?.scrollIntoView({ block: "nearest" });
+              });
+            }}
+          >
+            Edit languages or audio
           </button>
-          <div className="stage-card">
-            <img src={qr} alt={`QR code to join room ${code}`} />
-            <p className="stage-brand">
-              <Mark />
-              <span className="wordmark">
-                Vital <span className="voice">Voice</span>
-              </span>
-            </p>
-            <p className="stage-code">{code}</p>
-            <p>Scan to listen on headphones</p>
-          </div>
+        ) : null}
+      </div>
+      <form
+        className="broadcast-box"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void sendManual(draft);
+        }}
+      >
+        <label htmlFor="manual">Or type a line</label>
+        <textarea
+          id="manual"
+          data-testid="manual-text"
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          placeholder="Type what you would have said…"
+          rows={3}
+          disabled={paused}
+        />
+        <div className="row">
+          <button type="submit" className="btn ghost" disabled={paused || busy || !draft.trim()}>
+            Broadcast Text
+          </button>
+          <button
+            type="button"
+            className="btn green"
+            data-testid="send-demo"
+            disabled={paused || busy}
+            onClick={() => {
+              unlockAudioSync();
+              void sendManual(demoPhrase(sourceLang));
+            }}
+          >
+            {busy ? "Sending…" : "Send Demo Phrase"}
+          </button>
         </div>
+      </form>
+      {paused ? (
+        <p className="banner">
+          Paused. The audience will not receive new lines.
+          {audioSource === "tab" ? " Share the Zoom tab again after you resume." : ""}
+        </p>
       ) : null}
+      {muted && !paused ? (
+        <p className="banner">{audioSource === "tab" ? "Zoom audio muted. New lines stay on this device." : "Microphone muted. New lines stay on this device."}</p>
+      ) : null}
+    </section>
+  );
+
+  const captionsCard = (
+    <section className="step-card host-captions" aria-live="polite">
+      <header className="feed-head">
+        <h2>Live captions</h2>
+        <p>
+          {langLabel(sourceLang)} → {langLabel(targetLang)}
+        </p>
+      </header>
+      {lines.length === 0 ? (
+        <p className="waiting">Captions show up here. Send the demo phrase to test before anyone joins.</p>
+      ) : (
+        <ol className="lines">
+          {lines.map((segment) => (
+            <li key={segment.id} data-testid="transcript-line">
+              <p className="heard" dir={langDir(segment.targetLang)} lang={speechTag(segment.targetLang)}>
+                {segment.translatedText}
+              </p>
+              <p className="spoken" dir={langDir(segment.sourceLang)} lang={speechTag(segment.sourceLang)}>
+                {segment.sourceText}
+              </p>
+            </li>
+          ))}
+        </ol>
+      )}
+      <QuestionPanel code={code} hostLang={sourceLang} questions={room?.questions ?? []} />
+      <TranscriptDownload code={code} />
+    </section>
+  );
+
+  const modal =
+    stage && qr ? (
+      <div className="stage-modal" data-testid="qr-modal" role="dialog" aria-modal="true" aria-label="Room QR code">
+        <button type="button" className="stage-close" onClick={() => setStage(false)}>
+          Hide
+        </button>
+        <div className="stage-card">
+          <img src={qr} alt={`QR code to join room ${code}`} />
+          <p className="stage-brand">
+            <Mark />
+            <span className="wordmark">
+              Vital <span className="voice">Voice</span>
+            </span>
+          </p>
+          <p className="stage-code">{code}</p>
+          <p>Scan to listen on headphones</p>
+        </div>
+      </div>
+    ) : null;
+
+  return (
+    <>
+      <div className={broadcasting ? "studio is-live" : "studio"}>
+        <div className="host-steps">
+          <div className="host-title-row">
+            <div>
+              <p className="eyebrow">Live event</p>
+              <h1 className="studio-title">Host the event</h1>
+            </div>
+            <p className={custom ? "room-code slug" : "room-code"} data-testid="room-code">
+              {code}
+            </p>
+          </div>
+          <HostStepper current={broadcasting ? 3 : setupOpen ? 1 : 2} />
+        </div>
+        {broadcasting ? (
+          <>
+            {liveCard}
+            {inviteCard}
+            {captionsCard}
+            {setupCard}
+          </>
+        ) : (
+          <>
+            {setupCard}
+            {inviteCard}
+            {liveCard}
+            {captionsCard}
+          </>
+        )}
+      </div>
+      {modal}
+    </>
+  );
+}
+
+function HostStepper({ current }: { current: 1 | 2 | 3 }) {
+  const steps = [
+    { n: 1 as const, label: "Set up" },
+    { n: 2 as const, label: "Invite" },
+    { n: 3 as const, label: "Go live" },
+  ];
+  return (
+    <ol className="host-stepper" aria-label="Hosting steps" data-testid="host-stepper">
+      {steps.map((step) => (
+        <li key={step.n} className={step.n === current ? "current" : step.n < current ? "done" : undefined} aria-current={step.n === current ? "step" : undefined}>
+          <span className="step-index">{step.n}</span>
+          <span>{step.label}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function StepHead({ n, title, id, note }: { n: number; title: string; id: string; note?: string }) {
+  return (
+    <div className="step-head">
+      <span className="step-num" aria-hidden="true">
+        {n}
+      </span>
+      <div className="step-heading">
+        <h2 id={id}>{title}</h2>
+        {note ? <p className="step-summary">{note}</p> : null}
+      </div>
+    </div>
+  );
+}
+
+function SourcePicker({ value, onMic, onTab }: { value: AudioSource; onMic: () => void; onTab: () => void }) {
+  return (
+    <fieldset className="source-picker" data-testid="audio-source">
+      <legend>Audio source</legend>
+      <div className="source-options">
+        <label className={value === "mic" ? "on" : undefined}>
+          <input type="radio" name="audio-source" value="mic" data-testid="source-mic" checked={value === "mic"} onChange={onMic} />
+          Microphone
+        </label>
+        <label className={value === "tab" ? "on" : undefined}>
+          <input type="radio" name="audio-source" value="tab" data-testid="source-tab" checked={value === "tab"} onChange={onTab} />
+          Zoom / tab audio
+        </label>
+      </div>
+    </fieldset>
+  );
+}
+
+function CaptureHelp({ summary, help }: { summary: string; help: string }) {
+  return (
+    <div className="capture-help">
+      <p className="capture-summary" data-testid="capture-mode">
+        {summary}
+      </p>
+      <details className="help-disclosure">
+        <summary>Help</summary>
+        <div className="help-body">
+          <p>{help}</p>
+          <Link to="/zoom">Read the Zoom guide</Link>
+        </div>
+      </details>
     </div>
   );
 }

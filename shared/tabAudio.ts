@@ -28,6 +28,24 @@ export const TAB_AUDIO_ENDED = "Sharing stopped, so Zoom audio stopped. Share th
 export const TAB_AUDIO_LIMIT =
   "Zoom / tab audio uses a free on-device model (Whisper Tiny, about 40 MB the first time) in Chrome or Edge. It does not use a paid API. Phrases show up after a short pause, not word by word like the microphone, and a slower computer adds more delay. If the level meter stays empty, share again and tick Share tab audio. Pause stops the share — share the Zoom tab again after you resume. Safari and Firefox cannot share tab audio.";
 
+/** One plain line on the host page. Longer notes stay behind Help. */
+export const HOST_MIC_SUMMARY = "Speak into the microphone. Everyone in the room hears the translation.";
+export const HOST_NEURAL_SUMMARY = "The microphone you choose is translated for everyone in the room.";
+export const HOST_TAB_SUMMARY = "Share the Zoom tab and everyone in the room hears the translation.";
+
+export const HOST_MIC_HELP =
+  "Your browser listens as you speak. Words appear here, then go out as a translation. You can also type a line, and that works with the microphone off.";
+
+export const HOST_NEURAL_HELP =
+  "The microphone, audio interface, or Zoom device you pick is transcribed, then translated for the room. Typed lines work with the microphone off.";
+
+/** Short line for the host, and the longer note that belongs behind Help. */
+export function hostCaptureCopy(source: AudioSource, mode: "neural" | "browser"): { summary: string; help: string } {
+  if (source === "tab") return { summary: HOST_TAB_SUMMARY, help: TAB_AUDIO_LIMIT };
+  if (mode === "neural") return { summary: HOST_NEURAL_SUMMARY, help: HOST_NEURAL_HELP };
+  return { summary: HOST_MIC_SUMMARY, help: HOST_MIC_HELP };
+}
+
 /** Slightly more sensitive than a close mic, and cut after a short pause so translation can start. */
 export const TAB_VAD: VadConfig = {
   startRms: 0.02,

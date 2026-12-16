@@ -36,12 +36,23 @@ export function speechTag(code: LangCode): string {
   return LANGS.find((lang) => lang.code === code)?.tag ?? "en-US";
 }
 
-/** Flag plus name, used by every language selector. */
+/** Flag plus name, used where there is room for the native name too. */
 export function languageOptionLabel(code: LangCode): string {
   const lang = LANGS.find((item) => item.code === code);
   if (!lang) return code;
   if (lang.native.toLowerCase() === lang.label.toLowerCase()) return `${lang.flag} ${lang.label}`;
   return `${lang.flag} ${lang.label} · ${lang.native}`;
+}
+
+/**
+ * Closed `<select>` label. Flag and English name only, so the control does not
+ * clip the native name (for example "Magyar") on a phone or a narrow column.
+ * The native name is shown beside the control instead.
+ */
+export function languageSelectLabel(code: LangCode): string {
+  const lang = LANGS.find((item) => item.code === code);
+  if (!lang) return code;
+  return `${lang.flag} ${lang.label}`;
 }
 
 /** Arabic is displayed right to left. Every other supported language is left to right. */
