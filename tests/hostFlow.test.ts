@@ -25,7 +25,13 @@ describe("host studio flow", () => {
       expect(html).toContain("Enable Microphone");
       expect(html).toContain('data-testid="mic-toggle"');
       expect(html).toContain('data-testid="zoom-chat-message"');
-      expect(html).toContain("Copy for Zoom Chat");
+      expect(html).toContain("Copy Zoom chat links");
+      expect(html).toContain("Language rooms");
+      expect(html).toContain("?lang=hu");
+      expect(html).toContain("?lang=ro");
+      expect(html).toContain("Mute Zoom audio");
+      expect(html).toContain('data-testid="lang-count-hu"');
+      expect(html).toContain("Magyar");
       expect(html).toContain(HOST_MIC_SUMMARY);
       expect(html).toContain(">Help</summary>");
       expect(html).toContain("Read the Zoom guide");

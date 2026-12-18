@@ -195,6 +195,7 @@ export function createApp(deps: AppDeps = {}) {
       sourceLang: room.sourceLang,
       targetLang: room.targetLang,
       glossary: room.glossary,
+      languageRooms: room.languageRooms,
       segments: room.segments,
       ...publicEngines(),
     };
@@ -260,6 +261,18 @@ export function createApp(deps: AppDeps = {}) {
     },
   });
 
+  function publishConfig(code: string) {
+    const room = store.get(code);
+    if (!room) return;
+    broadcast(code, {
+      type: "config",
+      sourceLang: room.sourceLang,
+      targetLang: room.targetLang,
+      glossary: room.glossary,
+      languageRooms: room.languageRooms,
+    });
+  }
+
   function hostAllowed(code: string, req: Request): boolean {
     const secret = store.hostSecret(code);
     if (!secret) return true;
@@ -316,7 +329,9 @@ export function createApp(deps: AppDeps = {}) {
       targetLang?: unknown;
       glossary?: unknown;
       code?: unknown;
+      languageRooms?: unknown;
     };
+    const languageRooms = Array.isArray(body.languageRooms) ? body.languageRooms : undefined;
     const glossary = Array.isArray(body.glossary)
       ? body.glossary.filter((term): term is string => typeof term === "string")
       : undefined;
@@ -330,6 +345,7 @@ export function createApp(deps: AppDeps = {}) {
         sourceLang,
         targetLang,
         glossary,
+        languageRooms,
       });
       if (!opened.ok) {
         const conflict = opened.error === "conflict";
@@ -352,6 +368,7 @@ export function createApp(deps: AppDeps = {}) {
       sourceLang,
       targetLang,
       glossary,
+      languageRooms,
       hostSecret: isHostSecret(secret) ? secret : undefined,
     });
     res.status(201).json({ ...room, ...publicEngines(), joinPath: `/listen/${room.code}` });
@@ -383,15 +400,7 @@ export function createApp(deps: AppDeps = {}) {
       res.status(404).json({ error: "not-found", message: "That room code is not active." });
       return;
     }
-    const room = store.get(code);
-    if (room) {
-      broadcast(code, {
-        type: "config",
-        sourceLang: room.sourceLang,
-        targetLang: room.targetLang,
-        glossary,
-      });
-    }
+    publishConfig(code);
     res.json({ glossary });
   });
 
@@ -414,14 +423,28 @@ export function createApp(deps: AppDeps = {}) {
       res.status(404).json({ error: "not-found", message: "That room code is not active." });
       return;
     }
-    const glossary = store.get(code)?.glossary ?? [];
-    broadcast(code, {
-      type: "config",
-      sourceLang: body.sourceLang,
-      targetLang: body.targetLang,
-      glossary,
-    });
+    publishConfig(code);
     res.json({ sourceLang: body.sourceLang, targetLang: body.targetLang });
+  });
+
+  app.put("/api/rooms/:code/language-rooms", (req, res) => {
+    const code = normalizeRoomCode(param(req.params.code));
+    const languages = (req.body as { languages?: unknown })?.languages;
+    if (!Array.isArray(languages)) {
+      res.status(400).json({ error: "bad-language", message: "Send language rooms as a list." });
+      return;
+    }
+    if (store.get(code) && !hostAllowed(code, req)) {
+      denyHost(res);
+      return;
+    }
+    const languageRooms = store.setLanguageRooms(code, languages);
+    if (!languageRooms) {
+      res.status(404).json({ error: "not-found", message: "That room code is not active." });
+      return;
+    }
+    publishConfig(code);
+    res.json({ languageRooms });
   });
 
   app.put("/api/rooms/:code/control", (req, res) => {
@@ -786,8 +809,10 @@ export function createApp(deps: AppDeps = {}) {
       }
       if (!parsed || typeof parsed !== "object") return;
       const message = parsed as { type?: unknown; lang?: unknown };
-      if (message.type !== "hear" || role !== "listener" || !isLangCode(message.lang)) return;
-      if (!store.setListenerLang(code, client.id, message.lang)) return;
+      if (message.type !== "hear" || role !== "listener") return;
+      const lang = message.lang === null ? null : message.lang;
+      if (lang !== null && !isLangCode(lang)) return;
+      if (!store.setListenerLang(code, client.id, lang)) return;
       publishListeners();
     });
     socket.on("close", () => {

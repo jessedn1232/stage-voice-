@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
-import { langDir, langLabel, langNative, speechTag, type LangCode } from "@shared/languages";
+import { defaultLanguageRooms, languageRoomCounts, normalizeLanguageRooms } from "@shared/languageRooms";
+import { langDir, langLabel, speechTag, type LangCode } from "@shared/languages";
 import {
   hostCaptureCopy,
   tabAudioBlockedMessage,
@@ -13,6 +14,7 @@ import { isCustomRoomCode, normalizeRoomCode } from "@shared/rooms";
 import type { WireSegment } from "@shared/wire";
 import { api } from "../api";
 import { GlossaryEditor } from "../components/GlossaryEditor";
+import { LanguageRoomCounts, LanguageRoomField } from "../components/LanguageRooms";
 import { LanguagePair } from "../components/LanguagePair";
 import { LevelMeter } from "../components/LevelMeter";
 import { Mark } from "../components/Mark";
@@ -66,6 +68,7 @@ export function HostStudio() {
   const [audioSource, setAudioSource] = useState<AudioSource>(() => audioSourceFromState(location.state));
   const [draftSource, setDraftSource] = useState<LangCode>("en");
   const [draftTarget, setDraftTarget] = useState<LangCode>("hu");
+  const [draftRooms, setDraftRooms] = useState<LangCode[]>(() => defaultLanguageRooms("en", "hu"));
   const [setupOpen, setSetupOpen] = useState(true);
   const [modelStatus, setModelStatus] = useState("");
   const [chatCopied, setChatCopied] = useState(false);
@@ -79,6 +82,7 @@ export function HostStudio() {
   const mode = health?.translationEngine === "openai" ? "neural" : "browser";
   const sourceLang = room?.sourceLang ?? "en";
   const targetLang = room?.targetLang ?? "hu";
+  const offered = code && room?.languageRooms?.length ? room.languageRooms : draftRooms;
   const paused = room?.paused ?? false;
   const broadcasting = micOn || paused;
 
@@ -198,6 +202,7 @@ export function HostStudio() {
         glossary: loadGlossary(),
         sourceLang: draftSource,
         targetLang: draftTarget,
+        languageRooms: normalizeLanguageRooms(draftRooms, draftSource, draftTarget),
       });
       navigate(`/host/${created.code}`, { state: { audioSource } });
     } catch (cause) {
@@ -256,6 +261,7 @@ export function HostStudio() {
       sourceLang: source,
       targetLang: target,
       glossary: terms,
+      languageRooms: normalizeLanguageRooms(offered, source, target),
     });
     try {
       await api(`/api/rooms/${code}/languages`, {
@@ -313,11 +319,47 @@ export function HostStudio() {
   async function copyZoomChat() {
     if (!code) return;
     try {
-      await navigator.clipboard.writeText(zoomChatMessage(joinUrl(code)));
+      await navigator.clipboard.writeText(zoomChatMessage(joinUrl(code), offered));
       setChatCopied(true);
       window.setTimeout(() => setChatCopied(false), 1600);
     } catch {
       setError("Select the Zoom message and copy it.");
+    }
+  }
+
+  function toggleLanguageRoom(lang: LangCode) {
+    const source = code ? sourceLang : draftSource;
+    const target = code ? targetLang : draftTarget;
+    if (lang === source || lang === target) return;
+    const next = normalizeLanguageRooms(
+      offered.includes(lang) ? offered.filter((item) => item !== lang) : [...offered, lang],
+      source,
+      target,
+    );
+    if (!code) {
+      setDraftRooms(next);
+      return;
+    }
+    void saveLanguageRooms(next);
+  }
+
+  async function saveLanguageRooms(languages: LangCode[]) {
+    if (!code) return;
+    ingest({
+      type: "config",
+      sourceLang,
+      targetLang,
+      glossary: terms,
+      languageRooms: languages,
+    });
+    try {
+      await api(`/api/rooms/${code}/language-rooms`, {
+        method: "PUT",
+        headers: hostHeaders(),
+        body: JSON.stringify({ languages }),
+      });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not update language rooms.");
     }
   }
 
@@ -351,9 +393,11 @@ export function HostStudio() {
             onChange={(nextSource, nextTarget) => {
               setDraftSource(nextSource);
               setDraftTarget(nextTarget);
+              setDraftRooms((current) => normalizeLanguageRooms(current, nextSource, nextTarget));
             }}
           />
-          <p className="pair-note">Listeners can switch to any language on their own phone.</p>
+          <p className="pair-note">Listeners join a language room, and can still switch to any language on their phone.</p>
+          <LanguageRoomField source={draftSource} target={draftTarget} selected={draftRooms} onToggle={toggleLanguageRoom} />
           <SourcePicker
             value={audioSource}
             onMic={() => {
@@ -460,7 +504,8 @@ export function HostStudio() {
         <div className="step-heading">
           <h2 id="setup-title">Set up the event</h2>
           <p className="step-summary">
-            {langLabel(sourceLang)} to {langLabel(targetLang)} · {audioSource === "tab" ? "Zoom tab" : "Microphone"}
+            {langLabel(sourceLang)} to {langLabel(targetLang)} · {audioSource === "tab" ? "Zoom tab" : "Microphone"} · {offered.length}{" "}
+            language rooms
           </p>
         </div>
         <button
@@ -487,7 +532,8 @@ export function HostStudio() {
               void updateLanguages(nextSource, nextTarget);
             }}
           />
-          <p className="pair-note">Listeners can switch to any language on their own phone.</p>
+          <p className="pair-note">Listeners join a language room, and can still switch to any language on their phone.</p>
+          <LanguageRoomField source={sourceLang} target={targetLang} selected={offered} onToggle={toggleLanguageRoom} />
           {setupOpen ? sourcePicker : null}
           <GlossaryEditor terms={terms} onChange={(next) => void updateGlossary(next)} />
         </div>
@@ -503,11 +549,7 @@ export function HostStudio() {
         <span className={connected ? "dot on" : "dot"} />
         {status === "live" ? "Live" : status === "reconnecting" ? "Reconnecting" : "Connecting"}
       </p>
-      <p className="lang-tally" data-testid="listener-languages">
-        {(room?.byLanguage ?? []).length === 0
-          ? "Languages appear as people join"
-          : (room?.byLanguage ?? []).map((item) => `${langNative(item.lang)} ${item.count}`).join(" · ")}
-      </p>
+      <LanguageRoomCounts rows={languageRoomCounts(offered, room?.byLanguage ?? [])} />
       <div className="qr-share">
         {qr ? <img className="qr" data-testid="qr-image" src={qr} alt={`QR code to join room ${code}`} /> : <div className="qr skeleton" />}
         <ShareButton label="Share join link" testId="share-join" payload={() => roomShare(window.location.origin, code)} />
@@ -526,10 +568,17 @@ export function HostStudio() {
       </div>
       <div className="zoom-chat">
         <label htmlFor="zoom-chat-message">Paste this in the Zoom chat</label>
-        <textarea id="zoom-chat-message" data-testid="zoom-chat-message" readOnly rows={6} spellCheck={false} value={zoomChatMessage(link)} />
+        <textarea
+          id="zoom-chat-message"
+          data-testid="zoom-chat-message"
+          readOnly
+          rows={Math.min(12, 4 + offered.length)}
+          spellCheck={false}
+          value={zoomChatMessage(link, offered)}
+        />
         <div className="row">
           <button type="button" className="btn ghost" data-testid="copy-zoom-chat" onClick={() => void copyZoomChat()}>
-            {chatCopied ? "Copied" : "Copy for Zoom Chat"}
+            {chatCopied ? "Copied" : "Copy Zoom chat links"}
           </button>
         </div>
       </div>

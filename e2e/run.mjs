@@ -11,7 +11,7 @@
  */
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
@@ -118,6 +118,39 @@ async function shot(page, name) {
   return file;
 }
 
+async function artifact(page, name) {
+  const file = await shot(page, name);
+  const destDir = "/opt/cursor/artifacts";
+  await mkdir(destDir, { recursive: true });
+  const dest = path.join(destDir, name);
+  await copyFile(file, dest);
+  return dest;
+}
+
+async function waitText(locator, pattern, timeout = 8000) {
+  const start = Date.now();
+  let last = "";
+  while (Date.now() - start < timeout) {
+    if (await locator.count()) {
+      last = await locator.innerText();
+      if (pattern.test(last)) return last;
+    }
+    await sleep(150);
+  }
+  throw new Error(`timeout waiting for ${pattern}: ${last}`);
+}
+
+async function waitValue(locator, pattern, timeout = 8000) {
+  const start = Date.now();
+  let last = "";
+  while (Date.now() - start < timeout) {
+    last = await locator.inputValue();
+    if (pattern.test(last)) return last;
+    await sleep(150);
+  }
+  throw new Error(`timeout waiting for ${pattern}: ${last}`);
+}
+
 async function scenario(name, fn) {
   const only = process.argv.slice(2).filter((arg) => arg !== "--live");
   if (only.length && !only.some((part) => name.toLowerCase().includes(part.toLowerCase()))) return;
@@ -165,6 +198,7 @@ async function workflow(base) {
   })();
   const chat = await page.getByTestId("zoom-chat-message").inputValue();
   if (!chat.includes(`/listen/${code}`)) throw new Error(`chat message missing listen link: ${chat}`);
+  if (!chat.includes("lang=hu") || !/mute zoom/i.test(chat)) throw new Error(`chat message missing language rooms: ${chat}`);
   await page.getByTestId("copy-zoom-chat").click();
   const copied = await page.evaluate(() => navigator.clipboard.readText());
   if (copied !== chat) throw new Error("clipboard did not receive the Zoom chat message");
@@ -178,6 +212,8 @@ async function workflow(base) {
   await page.getByTestId("transcript-line").first().waitFor({ timeout: 20000 });
   const listener = await context.newPage();
   await listener.goto(`${base}/listen/${code}`);
+  await listener.getByTestId("language-lobby").waitFor();
+  await listener.getByTestId("room-hu").click();
   await listener.getByTestId("listen-start").click();
   await listener.getByTestId("ask-question").fill("Hol van a mosdó?");
   await listener.getByRole("button", { name: "Send question" }).click();
@@ -247,7 +283,7 @@ async function micSuccess(base) {
   await host.getByTestId("room-code").waitFor();
   const code = (await host.getByTestId("room-code").innerText()).trim();
   const listener = await context.newPage();
-  await listener.goto(`${base}/listen/${code}`);
+  await listener.goto(`${base}/listen/${code}?lang=hu`);
   await listener.getByTestId("listen-start").click();
   let audioAt = 0;
   listener.on("response", (response) => {
@@ -286,10 +322,11 @@ async function zoomPath(base, zoomUrl, { file, sourceLang, otherHear = "en", lab
   await host.getByTestId("room-code").waitFor();
   const code = (await host.getByTestId("room-code").innerText()).trim();
   if (sourceLang) await host.getByTestId("pair-spoken").selectOption(sourceLang);
+  const target = await host.getByTestId("pair-heard").inputValue();
   const hu = await context.newPage();
   const en = await context.newPage();
-  await hu.goto(`${base}/listen/${code}`);
-  await en.goto(`${base}/listen/${code}`);
+  await hu.goto(`${base}/listen/${code}?lang=${target}`);
+  await en.goto(`${base}/listen/${code}?lang=${target}`);
   await hu.getByTestId("listen-start").click();
   await en.getByTestId("listen-start").click();
   await en.getByTestId("hear-search").fill(otherHear === "hu" ? "Magyar" : "English");
@@ -488,6 +525,106 @@ async function shareWithoutAudio(base) {
   return `Limitation: with fake capture devices Chrome still shared audio (${heading}). ${banner || "No missing-audio banner."} The message itself is covered by the missingTabAudio unit test.`;
 }
 
+async function languageRooms(base) {
+  const browser = await launchChrome({ fakeDevice: false });
+  const context = await browser.newContext({ permissions: ["clipboard-read", "clipboard-write"] });
+  const host = await context.newPage();
+  await host.setViewportSize({ width: 1280, height: 900 });
+  await host.goto(`${base}/host`);
+  const room = `rooms${Date.now().toString(36).slice(-6)}`;
+  await host.getByTestId("custom-room").fill(room);
+  await host.getByTestId("start-session").click();
+  await host.getByTestId("room-code").waitFor();
+  const code = (await host.getByTestId("room-code").innerText()).trim();
+  const origin = new URL(base).origin;
+  const lobbyUrl = `${origin}/listen/${code}`;
+  let chat = await host.getByTestId("zoom-chat-message").inputValue();
+  for (const lang of ["en", "hu", "es", "fr", "de", "ro"]) {
+    if (!chat.includes(`${lobbyUrl}?lang=${lang}`)) throw new Error(`missing ${lang} link: ${chat}`);
+  }
+  if (!chat.includes(lobbyUrl)) throw new Error(chat);
+  if (!/^Mute Zoom audio/m.test(chat)) throw new Error(`mute line: ${chat}`);
+  if ((chat.match(/Mute Zoom audio/g) || []).length !== 1) throw new Error(chat);
+  await host.getByTestId("copy-zoom-chat").click();
+  const copied = await host.evaluate(() => navigator.clipboard.readText());
+  if (copied !== chat) throw new Error("clipboard did not receive the language-room links");
+
+  await host.getByTestId("language-rooms").locator("summary").click();
+  await host.getByTestId("offer-ro").click();
+  chat = await waitValue(host.getByTestId("zoom-chat-message"), /^(?![\s\S]*lang=ro)/);
+  if (chat.includes("lang=ro")) throw new Error("Romanian room stayed in the Zoom chat");
+  await host.getByTestId("offer-ro").click();
+  await waitValue(host.getByTestId("zoom-chat-message"), /lang=ro/);
+
+  const phone = await context.newPage();
+  await phone.setViewportSize({ width: 390, height: 844 });
+  await phone.goto(lobbyUrl);
+  await phone.getByTestId("language-lobby").waitFor();
+  const hungarian = await phone.getByTestId("room-hu").innerText();
+  if (!hungarian.includes("Hungarian") || !hungarian.includes("Magyar")) throw new Error(hungarian);
+  for (const label of ["English", "Spanish", "French", "German", "Romanian", "Español", "Français", "Deutsch", "Română"]) {
+    const body = await phone.getByTestId("language-lobby").innerText();
+    if (!body.includes(label)) throw new Error(`lobby missing ${label}`);
+  }
+  const clipped = await phone.evaluate(() =>
+    [...document.querySelectorAll(".room-card-label, .room-card-native")]
+      .filter((el) => el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1)
+      .map((el) => el.textContent),
+  );
+  if (clipped.length) throw new Error(`clipped labels: ${clipped.join(" | ")}`);
+  await artifact(phone, "attendee-language-lobby-phone.png");
+
+  await waitText(host.getByTestId("listener-count"), /\b1\b/);
+  await phone.getByTestId("room-hu").click();
+  await phone.getByTestId("listen-view").waitFor();
+  if ((await phone.getByTestId("active-language-room").innerText()) !== "Magyar") {
+    throw new Error(await phone.getByTestId("active-language-room").innerText());
+  }
+  await host.getByTestId("send-demo").click();
+  await phone.getByTestId("current-translation").waitFor({ timeout: 20000 });
+  await artifact(phone, "attendee-listener-phone.png");
+
+  const spanish = await context.newPage();
+  await spanish.setViewportSize({ width: 390, height: 844 });
+  await spanish.goto(`${lobbyUrl}?lang=es`);
+  await spanish.getByTestId("listen-start").waitFor();
+  if (await spanish.getByTestId("language-lobby").count()) throw new Error("?lang=es opened the lobby");
+  if ((await spanish.getByTestId("active-language-room").innerText()) !== "Español") {
+    throw new Error(await spanish.getByTestId("active-language-room").innerText());
+  }
+
+  const german = await context.newPage();
+  await german.goto(`${base}/listen/${code}/de`);
+  await german.getByTestId("listen-start").waitFor();
+  if (await german.getByTestId("language-lobby").count()) throw new Error("/de opened the lobby");
+  if ((await german.getByTestId("active-language-room").innerText()) !== "Deutsch") {
+    throw new Error(await german.getByTestId("active-language-room").innerText());
+  }
+
+  await waitText(host.getByTestId("listener-count"), /\b3\b/);
+  await waitText(host.getByTestId("lang-count-hu"), /1\s*$/);
+  await waitText(host.getByTestId("lang-count-es"), /1\s*$/);
+  await waitText(host.getByTestId("lang-count-de"), /1\s*$/);
+
+  await phone.getByTestId("switch-language-room").click();
+  await phone.getByTestId("room-fr").click();
+  await waitText(phone.getByTestId("active-language-room"), /Français/);
+  await waitText(host.getByTestId("lang-count-fr"), /1\s*$/);
+  await waitText(host.getByTestId("lang-count-hu"), /0\s*$/);
+  await waitText(host.getByTestId("listener-count"), /\b3\b/);
+
+  await german.close();
+  await waitText(host.getByTestId("lang-count-de"), /0\s*$/);
+  await waitText(host.getByTestId("listener-count"), /\b2\b/);
+  await waitText(host.getByTestId("lang-count-es"), /1\s*$/);
+  await waitText(host.getByTestId("lang-count-fr"), /1\s*$/);
+
+  await host.bringToFront();
+  await artifact(host, "host-language-rooms-desktop.png");
+  await browser.close();
+  return `room ${code}; lobby, direct links, switch, counts`;
+}
+
 async function deviceList(base) {
   const browser = await launchChrome({ fakeDevice: false });
   const page = await browser.newPage();
@@ -528,6 +665,7 @@ async function main() {
   console.log(`Zoom tab ${zoom.url}`);
   await scenario("Zoom guide links", () => guides(app.base));
   await scenario("Host workflow tools", () => workflow(app.base));
+  await scenario("Zoom language rooms", () => languageRooms(app.base));
   await scenario("Mic capture failure resets the control", () => micFailure(app.base));
   await scenario("Microphone hears a virtual cable", () => micSuccess(app.base));
   await scenario("Zoom tab English to listeners", () =>

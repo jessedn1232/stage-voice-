@@ -13,9 +13,9 @@ export function useRoom(code: string | null, role: "host" | "listener", hear?: L
   const socketRef = useRef<WebSocket | null>(null);
 
   function publishHear(socket: WebSocket | null) {
+    if (role !== "listener" || !socket || socket.readyState !== WebSocket.OPEN) return;
     const lang = hearRef.current;
-    if (!lang || role !== "listener" || !socket || socket.readyState !== WebSocket.OPEN) return;
-    socket.send(JSON.stringify({ type: "hear", lang }));
+    socket.send(JSON.stringify({ type: "hear", lang: lang ?? null }));
   }
 
   function ingest(message: ServerMessage) {

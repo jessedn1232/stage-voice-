@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { defaultLanguageRooms } from "../shared/languageRooms";
 import { reduceRoom } from "../shared/wire";
 import type { RoomView, WireSegment } from "../shared/wire";
 
@@ -22,6 +23,7 @@ const state: RoomView = {
   sourceLang: "en",
   targetLang: "hu",
   glossary: ["Elite Pack"],
+  languageRooms: defaultLanguageRooms("en", "hu"),
   segments: [],
   voiceEngine: "browser",
   translationEngine: "offline",
@@ -45,6 +47,15 @@ describe("room updates", () => {
     });
     expect(flipped?.sourceLang).toBe("hu");
     expect(flipped?.glossary).toEqual(["Diamond"]);
+    expect(flipped?.languageRooms).toEqual(defaultLanguageRooms("en", "hu"));
+    const rooms = reduceRoom(flipped, {
+      type: "config",
+      sourceLang: "hu",
+      targetLang: "en",
+      glossary: ["Diamond"],
+      languageRooms: ["hu", "en", "es"],
+    });
+    expect(rooms?.languageRooms).toEqual(["hu", "en", "es"]);
     const counted = reduceRoom(flipped, {
       type: "listeners",
       listenerCount: 3,

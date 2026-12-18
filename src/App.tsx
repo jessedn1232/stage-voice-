@@ -15,6 +15,7 @@ export function App() {
           <Route path="/host" element={<HostStudio />} />
           <Route path="/host/:code" element={<HostStudio />} />
           <Route path="/listen" element={<ListenPage />} />
+          <Route path="/listen/:code/:lang" element={<ListenPage />} />
           <Route path="/listen/:code" element={<ListenPage />} />
           <Route path="/interpret" element={<InterpretPage />} />
           <Route path="/zoom" element={<ZoomGuide />} />

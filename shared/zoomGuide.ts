@@ -13,9 +13,9 @@ export const ZOOM_GUIDE: ZoomGuideSection[] = [
     steps: [
       "On the same computer, open the Vital Voice host page in Chrome.",
       "Start the room and turn on the microphone. Speak as you normally would.",
-      "Copy the message for Zoom chat and paste it into the Zoom chat. That message contains the /listen/ link.",
-      "Attendees open the link on their phones, pick a language, and use earbuds.",
-      "They turn the Zoom volume down so the translation is what they hear.",
+      "Copy Zoom chat links and paste the message into the Zoom chat. It contains the /listen/ lobby link and a direct link for each language room.",
+      "Attendees open the lobby on their phones and tap a language room, or open their language’s direct link. Then they use earbuds.",
+      "They mute Zoom audio — turn the Zoom volume down — so the translation does not overlap.",
     ],
   },
   {

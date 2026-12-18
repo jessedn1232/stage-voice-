@@ -123,7 +123,13 @@ describe("zoom tab audio", () => {
     const message = zoomChatMessage("https://vital-voice.onrender.com/listen/vital-team");
     expect(message).toContain("https://vital-voice.onrender.com/listen/vital-team");
     expect(message).toMatch(/earbuds/i);
-    expect(message).toMatch(/Zoom volume/i);
+    expect(message).toMatch(/Mute Zoom/i);
+    const withRooms = zoomChatMessage("https://vital-voice.onrender.com/listen/vital-team", ["en", "hu", "es"]);
+    expect(withRooms).toContain("https://vital-voice.onrender.com/listen/vital-team?lang=en");
+    expect(withRooms).toContain("https://vital-voice.onrender.com/listen/vital-team?lang=hu");
+    expect(withRooms).toContain("Hungarian (Magyar)");
+    expect(withRooms).toContain("https://vital-voice.onrender.com/listen/vital-team?lang=es");
+    expect(withRooms).toMatch(/Mute Zoom/i);
   });
 
   it("drops Whisper silence hallucinations and keeps a real thank-you", () => {

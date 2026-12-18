@@ -1,4 +1,5 @@
 import type { TranslationEngine, VoiceEngine, VoiceLabel } from "./engines";
+import { defaultLanguageRooms } from "./languageRooms";
 import type { LangCode } from "./languages";
 
 export interface WireSegment {
@@ -35,6 +36,7 @@ export interface RoomView {
   sourceLang: LangCode;
   targetLang: LangCode;
   glossary: string[];
+  languageRooms: LangCode[];
   segments: WireSegment[];
   voiceEngine: VoiceEngine;
   translationEngine: TranslationEngine;
@@ -46,7 +48,7 @@ export type ServerMessage =
   | { type: "segment"; segment: WireSegment; listenerCount: number }
   | { type: "listeners"; listenerCount: number; byLanguage: LanguageCount[] }
   | { type: "control"; paused: boolean }
-  | { type: "config"; sourceLang: LangCode; targetLang: LangCode; glossary: string[] }
+  | { type: "config"; sourceLang: LangCode; targetLang: LangCode; glossary: string[]; languageRooms?: LangCode[] }
   | { type: "question"; question: AudienceQuestion };
 
 export function reduceRoom(state: RoomView | null, message: ServerMessage): RoomView | null {
@@ -60,6 +62,10 @@ export function reduceRoom(state: RoomView | null, message: ServerMessage): Room
         sourceLang: message.sourceLang,
         targetLang: message.targetLang,
         glossary: message.glossary,
+        languageRooms:
+          message.languageRooms && message.languageRooms.length > 0
+            ? message.languageRooms
+            : defaultLanguageRooms(message.sourceLang, message.targetLang),
         segments: message.segments,
         voiceEngine: message.voiceEngine,
         translationEngine: message.translationEngine,
@@ -97,6 +103,7 @@ export function reduceRoom(state: RoomView | null, message: ServerMessage): Room
             sourceLang: message.sourceLang,
             targetLang: message.targetLang,
             glossary: message.glossary,
+            languageRooms: message.languageRooms ?? state.languageRooms,
           }
         : state;
     default:

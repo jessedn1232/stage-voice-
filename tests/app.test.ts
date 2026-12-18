@@ -567,6 +567,93 @@ describe("transcript, questions, and permanent rooms", () => {
     ws.close();
     listener.close();
   });
+
+  it("updates language rooms and live listener counts as people join, switch, and leave", async () => {
+    const created = await fetch(`${app.base}/api/rooms`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sourceLang: "en", targetLang: "hu", languageRooms: ["en", "hu", "es", "fr", "de", "ro"] }),
+    });
+    expect(created.status).toBe(201);
+    const room = (await created.json()) as { code: string; languageRooms: string[] };
+    expect(room.languageRooms).toEqual(["en", "hu", "fr", "es", "de", "ro"]);
+
+    const ws = new WebSocket(`${app.base.replace("http", "ws")}/ws?room=${room.code}&role=host`);
+    const live = collect(ws);
+    await new Promise<void>((resolve, reject) => {
+      ws.once("open", () => resolve());
+      ws.once("error", reject);
+    });
+
+    const updated = await fetch(`${app.base}/api/rooms/${room.code}/language-rooms`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ languages: ["es", "it", "nope"] }),
+    });
+    expect(updated.status).toBe(200);
+    expect(((await updated.json()) as { languageRooms: string[] }).languageRooms).toEqual(["en", "hu", "es", "it"]);
+    const configured = await live.waitFor(
+      (message) => message.type === "config" && message.languageRooms?.includes("it") === true,
+    );
+    expect(configured.type === "config" && configured.languageRooms).toEqual(["en", "hu", "es", "it"]);
+
+    const rejected = await fetch(`${app.base}/api/rooms/${room.code}/language-rooms`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ languages: "es" }),
+    });
+    expect(rejected.status).toBe(400);
+
+    async function openListener() {
+      const socket = new WebSocket(`${app.base.replace("http", "ws")}/ws?room=${room.code}&role=listener`);
+      await new Promise<void>((resolve, reject) => {
+        socket.once("open", () => resolve());
+        socket.once("error", reject);
+      });
+      return socket;
+    }
+
+    async function latestListeners(predicate: (message: Extract<ServerMessage, { type: "listeners" }>) => boolean) {
+      const started = Date.now();
+      while (Date.now() - started < 4000) {
+        const last = [...live.messages].reverse().find((message) => message.type === "listeners");
+        if (last && last.type === "listeners" && predicate(last)) return last;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      throw new Error(`listener counts did not match ${JSON.stringify(live.messages.filter((message) => message.type === "listeners"))}`);
+    }
+
+    const spanish = await openListener();
+    const german = await openListener();
+    spanish.send(JSON.stringify({ type: "hear", lang: "es" }));
+    german.send(JSON.stringify({ type: "hear", lang: "de" }));
+    const joined = await latestListeners(
+      (message) =>
+        message.listenerCount === 2 &&
+        message.byLanguage.some((item) => item.lang === "es" && item.count === 1) &&
+        message.byLanguage.some((item) => item.lang === "de" && item.count === 1),
+    );
+    expect(joined.listenerCount).toBe(2);
+
+    spanish.send(JSON.stringify({ type: "hear", lang: "fr" }));
+    const switched = await latestListeners(
+      (message) =>
+        message.byLanguage.some((item) => item.lang === "fr" && item.count === 1) &&
+        !message.byLanguage.some((item) => item.lang === "es"),
+    );
+    expect(switched.byLanguage.some((item) => item.lang === "de" && item.count === 1)).toBe(true);
+
+    spanish.send(JSON.stringify({ type: "hear", lang: null }));
+    await latestListeners(
+      (message) => message.listenerCount === 2 && message.byLanguage.length === 1 && message.byLanguage[0]?.lang === "de",
+    );
+
+    german.close();
+    await latestListeners((message) => message.listenerCount === 1 && message.byLanguage.length === 0);
+    spanish.close();
+    await latestListeners((message) => message.listenerCount === 0);
+    ws.close();
+  });
 });
 
 describe("cached female and male voices", () => {

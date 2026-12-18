@@ -119,4 +119,30 @@ describe("rooms", () => {
     expect(store.setQuestionStatus(room.code, "q1", "answered")?.status).toBe("answered");
     expect(store.get(room.code)?.questions[0]?.status).toBe("answered");
   });
+
+  it("offers language rooms and moves counts when listeners switch or leave", () => {
+    const store = createRoomStore();
+    expect(store.create().languageRooms).toEqual(["en", "hu", "fr", "es", "de", "ro"]);
+    const room = store.create({ sourceLang: "it", targetLang: "pl" });
+    expect(room.languageRooms).toEqual(["en", "hu", "fr", "es", "de", "ro", "it", "pl"]);
+    expect(store.setLanguageRooms(room.code, ["es", "nope"])).toEqual(["es", "it", "pl"]);
+    expect(store.setLanguages(room.code, "en", "hu")).toBe(true);
+    expect(store.get(room.code)?.languageRooms).toEqual(["en", "hu", "es", "it", "pl"]);
+
+    expect(store.addListener(room.code, "a")).toBe(1);
+    expect(store.setListenerLang(room.code, "a", "es")).toEqual([{ lang: "es", count: 1 }]);
+    expect(store.addListener(room.code, "b")).toBe(2);
+    expect(store.setListenerLang(room.code, "b", "it")).toEqual([
+      { lang: "es", count: 1 },
+      { lang: "it", count: 1 },
+    ]);
+    expect(store.setListenerLang(room.code, "a", "hu")).toEqual([
+      { lang: "hu", count: 1 },
+      { lang: "it", count: 1 },
+    ]);
+    expect(store.setListenerLang(room.code, "a", null)).toEqual([{ lang: "it", count: 1 }]);
+    expect(store.removeListener(room.code, "b")).toBe(1);
+    expect(store.get(room.code)?.listenerCount).toBe(1);
+    expect(store.get(room.code)?.byLanguage).toEqual([]);
+  });
 });
