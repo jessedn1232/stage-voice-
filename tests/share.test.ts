@@ -222,13 +222,25 @@ describe("share buttons", () => {
     }
   });
 
-  it("places a share icon on the listener page for the same room", () => {
+  it("places a share icon on the language-room lobby and on a direct language room", () => {
+    const routes = createElement(
+      Routes,
+      null,
+      createElement(Route, { path: "/listen/:code/:lang", element: createElement(ListenPage) }),
+      createElement(Route, { path: "/listen/:code", element: createElement(ListenPage) }),
+    );
+    const lobby = renderToStaticMarkup(
+      createElement(MemoryRouter, { initialEntries: [`/listen/${code}`] }, routes),
+    );
+    expect(lobby).toContain('data-testid="language-lobby"');
+    expect(lobby).toContain('data-testid="room-code"');
+    expect(lobby).toContain(code);
+    expect(lobby).toContain('data-testid="share-room"');
+    expect(lobby).toContain("share-icon-only");
+    expect(lobby).toContain('aria-label="Share join link"');
+
     const html = renderToStaticMarkup(
-      createElement(
-        MemoryRouter,
-        { initialEntries: [`/listen/${code}`] },
-        createElement(Routes, null, createElement(Route, { path: "/listen/:code", element: createElement(ListenPage) })),
-      ),
+      createElement(MemoryRouter, { initialEntries: [`/listen/${code}?lang=hu`] }, routes),
     );
     expect(html).toContain('data-testid="room-code"');
     expect(html).toContain(code);

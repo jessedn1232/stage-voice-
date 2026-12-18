@@ -9,5 +9,13 @@
       "@shared/*": ["shared/*"]
     }
   },
-  "include": ["src", "shared", "tests/hearControls.test.ts", "tests/share.test.ts", "tests/speakerLevel.test.ts"]
+  "include": [
+    "src",
+    "shared",
+    "tests/hearControls.test.ts",
+    "tests/hostFlow.test.ts",
+    "tests/languageRooms.test.ts",
+    "tests/share.test.ts",
+    "tests/speakerLevel.test.ts"
+  ]
 }

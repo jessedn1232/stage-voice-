@@ -1,4 +1,5 @@
 import { normalizeGlossary } from "./glossary";
+import { defaultLanguageRooms, normalizeLanguageRooms } from "./languageRooms";
 import { isLangCode, LANGS, type LangCode } from "./languages";
 import type { AudienceQuestion, LanguageCount, WireSegment } from "./wire";
 
@@ -25,6 +26,7 @@ export interface RoomPublic {
   sourceLang: LangCode;
   targetLang: LangCode;
   glossary: string[];
+  languageRooms: LangCode[];
   paused: boolean;
   createdAt: number;
   updatedAt: number;
@@ -39,6 +41,7 @@ interface RoomInternal {
   sourceLang: LangCode;
   targetLang: LangCode;
   glossary: string[];
+  languageRooms: LangCode[];
   paused: boolean;
   createdAt: number;
   updatedAt: number;
@@ -62,6 +65,7 @@ export interface OpenRoomInput {
   sourceLang?: LangCode;
   targetLang?: LangCode;
   glossary?: string[];
+  languageRooms?: readonly unknown[];
 }
 
 export type OpenRoomResult =
@@ -73,15 +77,22 @@ export type QuestionGate =
   | { ok: false; error: "not-found" | "empty" | "length" | "rate" };
 
 export interface RoomStore {
-  create(input?: { sourceLang?: LangCode; targetLang?: LangCode; glossary?: string[]; hostSecret?: string }): RoomPublic;
+  create(input?: {
+    sourceLang?: LangCode;
+    targetLang?: LangCode;
+    glossary?: string[];
+    hostSecret?: string;
+    languageRooms?: readonly unknown[];
+  }): RoomPublic;
   openCustom(input: OpenRoomInput): OpenRoomResult;
   get(code: string): RoomPublic | null;
   hostSecret(code: string): string;
   addListener(code: string, id: string): number | null;
   removeListener(code: string, id: string): number | null;
-  setListenerLang(code: string, id: string, lang: LangCode): LanguageCount[] | null;
+  setListenerLang(code: string, id: string, lang: LangCode | null): LanguageCount[] | null;
   setPaused(code: string, paused: boolean): boolean;
   setLanguages(code: string, source: LangCode, target: LangCode): boolean;
+  setLanguageRooms(code: string, languages: readonly unknown[]): LangCode[] | null;
   setGlossary(code: string, terms: readonly string[]): string[] | null;
   addSegment(code: string, segment: WireSegment): WireSegment | null;
   transcript(code: string): TranscriptLine[] | null;
@@ -117,6 +128,7 @@ function toPublic(room: RoomInternal): RoomPublic {
     sourceLang: room.sourceLang,
     targetLang: room.targetLang,
     glossary: [...room.glossary],
+    languageRooms: [...room.languageRooms],
     paused: room.paused,
     createdAt: room.createdAt,
     updatedAt: room.updatedAt,
@@ -200,6 +212,7 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       sourceLang,
       targetLang,
       glossary: normalizeGlossary(glossary),
+      languageRooms: defaultLanguageRooms(sourceLang, targetLang),
       paused: false,
       createdAt: current,
       updatedAt: current,
@@ -228,6 +241,7 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       const [sourceLang, targetLang] = pair(input.sourceLang, input.targetLang);
       const secret = input.hostSecret && isHostSecret(input.hostSecret) ? input.hostSecret : "";
       const room = blank(code, sourceLang, targetLang, input.glossary, secret, current);
+      if (input.languageRooms) room.languageRooms = normalizeLanguageRooms(input.languageRooms, sourceLang, targetLang);
       rooms.set(code, room);
       return toPublic(room);
     },
@@ -246,12 +260,16 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
           return { ok: false, error: "conflict" };
         } else {
           existing.hostSecret = input.hostSecret;
+          if (input.languageRooms) {
+            existing.languageRooms = normalizeLanguageRooms(input.languageRooms, existing.sourceLang, existing.targetLang);
+          }
           touch(existing);
           return { ok: true, room: toPublic(existing), reclaimed: true };
         }
       }
       const [sourceLang, targetLang] = pair(input.sourceLang, input.targetLang);
       const room = blank(code, sourceLang, targetLang, input.glossary, input.hostSecret, current);
+      if (input.languageRooms) room.languageRooms = normalizeLanguageRooms(input.languageRooms, sourceLang, targetLang);
       rooms.set(code, room);
       return { ok: true, room: toPublic(room), reclaimed: false };
     },
@@ -278,7 +296,8 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     },
     setListenerLang(code, id, lang) {
       const room = rooms.get(normalizeRoomCode(code));
-      if (!room || !room.listeners.has(id) || !isLangCode(lang)) return null;
+      if (!room || !room.listeners.has(id)) return null;
+      if (lang !== null && !isLangCode(lang)) return null;
       room.listeners.set(id, lang);
       touch(room);
       return byLanguage(room);
@@ -295,8 +314,16 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       if (!room || source === target) return false;
       room.sourceLang = source;
       room.targetLang = target;
+      room.languageRooms = normalizeLanguageRooms(room.languageRooms, source, target);
       touch(room);
       return true;
+    },
+    setLanguageRooms(code, languages) {
+      const room = rooms.get(normalizeRoomCode(code));
+      if (!room) return null;
+      room.languageRooms = normalizeLanguageRooms(languages, room.sourceLang, room.targetLang);
+      touch(room);
+      return [...room.languageRooms];
     },
     setGlossary(code, terms) {
       const room = rooms.get(normalizeRoomCode(code));

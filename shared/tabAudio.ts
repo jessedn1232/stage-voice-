@@ -1,3 +1,4 @@
+import { formatZoomChat } from "./languageRooms";
 import type { LangCode } from "./languages";
 import { createVadState, vadStep, type VadConfig, type VadEvent } from "./vad";
 
@@ -173,12 +174,8 @@ export function captureRoute(source: AudioSource, mode: "neural" | "browser"): C
   return mode === "neural" ? "neural" : "browser";
 }
 
-export function zoomChatMessage(listenUrl: string): string {
-  return [
-    "Hear this meeting in your language with Vital Voice:",
-    listenUrl,
-    "Open the link on your phone, pick your language, use earbuds, and turn the Zoom volume down.",
-  ].join("\n");
+export function zoomChatMessage(listenUrl: string, rooms: readonly LangCode[] = []): string {
+  return formatZoomChat(listenUrl, rooms);
 }
 
 export function normalizeWhisperText(text: string): string {

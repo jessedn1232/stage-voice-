@@ -7,7 +7,7 @@ English → Hungarian is the default pair. Sixteen languages sit in the same sel
 ## Modes
 
 - **Live Event Host** — one click creates a room code, a join link, and a QR code. **Show QR on stage** fills the screen for a projector or a Zoom share. Speech is segmented phrase by phrase. Listeners get the translation together.
-- **Join with Headphones** — open `/listen/<roomCode>` on a phone. Search the language list and pick a female or male voice. **Tap to Start Headphone Audio** unlocks mobile playback. Lines play in that language, in order, with speed from 0.9× to 1.25×, an **AI Voice ON / Captions only** toggle, and replay. Listeners can ask a question and download the transcript.
+- **Join with Headphones** — open `/listen/<roomCode>` on a phone. If the link does not name a language, a language-room lobby asks them to tap a room (English, Hungarian, Spanish, French, German, Romanian, and any other room the host left on). A direct link such as `/listen/<roomCode>?lang=hu` or `/listen/<roomCode>/hu` opens that room ready for AI voice and captions. They can switch rooms without leaving the event, pick a female or male voice, and search the full language list. **Tap to Start Headphone Audio** unlocks mobile playback. Lines play in that language, in order, with speed from 0.9× to 1.25×, an **AI Voice ON / Captions only** toggle, and replay. Listeners can ask a question and download the transcript.
 - **Permanent room** — the host can name a room, such as `vital-team`, so the same link and QR work every meeting. Listeners who arrive first see “Waiting for the host to start” and connect when the room opens. A host secret kept in the browser lets the same host reclaim that name.
 - **1-on-1 Interpreter** — tap the mic, read the translation on a large card, flip direction, and optionally hear it. Same glossary and voice pipeline as the room.
 
@@ -60,7 +60,7 @@ The editor starts with **Vital Health**, **VitalHealth Global**, **Vital Sense**
 
 Open `/zoom` in the app for the short setup guide (also linked from the home page and the host page).
 
-- **You are speaking.** Run the host page in Chrome on the same computer, turn on the microphone, and paste **Copy for Zoom Chat** into the meeting. That message contains the `/listen/` link. Listeners open it on their phones, pick a language, use earbuds, and turn the Zoom volume down.
+- **You are speaking.** Run the host page in Chrome on the same computer, turn on the microphone, and paste **Copy Zoom chat links** into the meeting. That message contains the lobby link and a direct link for each language room, plus a reminder to mute Zoom. Listeners open a link on their phones, use earbuds, and mute Zoom audio so the voices do not overlap.
 - **Someone else is speaking.** On the host page choose **Zoom / tab audio**, then **Share Zoom Tab**. Chrome or Edge must share the Zoom web client tab with **Share tab audio** ticked (`getDisplayMedia({ audio: true, video: true })`). The browser speech recognizer cannot accept a tab stream, so this path transcribes on the computer with Whisper Tiny (`onnx-community/whisper-tiny` through `@huggingface/transformers`, quantized, single-threaded WASM, about 40 MB the first time). It does not call a paid API. Phrases are cut on a short pause, then transcribed, so they are not word-by-word like the microphone. Safari and Firefox cannot share tab audio. Stopping the share stops the source. Pause stops the share too; share the tab again after resume. Mute still keeps new lines on the host machine.
 - **Zoom desktop app.** On Windows, share the entire screen and tick **Share system audio**. Mac cannot capture system audio this way. A free virtual cable also works: BlackHole on Mac, VB-Cable on Windows, set as the Zoom speaker and the system input, then use **Microphone** (or the input list when a neural key is configured).
 
@@ -76,7 +76,7 @@ npm run build
 
 Room creation, listener count, ordered broadcast, glossary protection, phrase segmentation, voice-activity cuts, the offline demo translation, and the neural path (with injected providers, no network) are covered.
 
-Rooms, transcripts, and audience questions live in memory for 12 hours on one process. They disappear when the room ends or the process restarts. Run a single instance for an event. The host can pause the broadcast, mute the microphone, and see how many listeners are on each language.
+Rooms, transcripts, and audience questions live in memory for 12 hours on one process. They disappear when the room ends or the process restarts. Run a single instance for an event. The host can pause the broadcast, mute the microphone, and see the total listeners plus a live count for each language room as people join, switch, or leave.
 
 ## Listener capacity
 

@@ -39,7 +39,7 @@ export function Landing() {
         The same translator sits on one device when the conversation is face to face.
       </p>
       <p className="zoom-landing">
-        <Link to="/zoom">Using Zoom?</Link> Open the setup guide — paste the listen link in chat, or translate a Zoom tab.
+        <Link to="/zoom">Using Zoom?</Link> Open the setup guide — paste the language-room links in chat, or translate a Zoom tab.
       </p>
       <ul className="trust">
         <li>{LANGS.length} languages</li>

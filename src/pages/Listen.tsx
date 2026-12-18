@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
-import { isLangCode, langDir, langLabel, speechTag, type LangCode } from "@shared/languages";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
+import { defaultLanguageRooms, languageFromLocation, ZOOM_MUTE_CUE } from "@shared/languageRooms";
+import { isLangCode, langDir, langLabel, langNative, speechTag, type LangCode } from "@shared/languages";
 import { planListenerLine } from "@shared/listener";
 import { isCustomRoomCode, isRoomCode, normalizeRoomCode } from "@shared/rooms";
 import type { VoiceEngine } from "@shared/engines";
@@ -9,6 +10,7 @@ import type { WireSegment } from "@shared/wire";
 import { api } from "../api";
 import { AskQuestion } from "../components/AskQuestion";
 import { HearLanguage } from "../components/HearLanguage";
+import { LanguageLobby } from "../components/LanguageRooms";
 import { ShareButton } from "../components/ShareButton";
 import { TranscriptDownload } from "../components/TranscriptDownload";
 import { VoiceControls } from "../components/VoiceControls";
@@ -27,15 +29,6 @@ interface HeardPayload {
   lang: LangCode;
   audioUrl: string | null;
   voiceEngine: VoiceEngine;
-}
-
-function storedHear(): LangCode | null {
-  try {
-    const value = localStorage.getItem(HEAR_KEY);
-    return isLangCode(value) ? value : null;
-  } catch {
-    return null;
-  }
 }
 
 function storedVoice(): VoiceGender {
@@ -68,7 +61,9 @@ function toLine(segment: WireSegment): SpokenLine {
 export function ListenPage() {
   const params = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const code = params.code ? normalizeRoomCode(params.code) : null;
+  const explicit = languageFromLocation(location.pathname, location.search);
   const [entry, setEntry] = useState("");
   const custom = Boolean(code && isCustomRoomCode(code));
   const [phase, setPhase] = useState<"checking" | "live" | "waiting" | "missing">(
@@ -79,16 +74,26 @@ export function ListenPage() {
     setTrackedCode(code);
     setPhase(code ? (isCustomRoomCode(code) ? "checking" : "live") : "missing");
   }
-  const [chosen, setChosen] = useState<LangCode | null>(storedHear);
+  const [activeLang, setActiveLang] = useState<LangCode | null>(explicit);
+  const [trackedExplicit, setTrackedExplicit] = useState(explicit);
+  const [picking, setPicking] = useState(false);
   const [voice, setVoice] = useState<VoiceGender>(storedVoice);
-  const [socketLang, setSocketLang] = useState<LangCode | null>(storedHear);
+  if (trackedExplicit !== explicit) {
+    setTrackedExplicit(explicit);
+    setActiveLang(explicit);
+    setPicking(false);
+  }
   const [showVolume] = useState(readVolumeSlider);
   const [renderedAt, setRenderedAt] = useState(0);
   const [hearError, setHearError] = useState("");
-  const { room, connected, status } = useRoom(phase === "live" ? code : null, "listener", socketLang);
+  const { room, connected, status } = useRoom(phase === "live" ? code : null, "listener", activeLang);
   const speaker = useSpeaker();
   const { unlocked, enabled, enqueue, setEnabled, unlock } = speaker;
-  const hearLang = chosen ?? room?.targetLang ?? "hu";
+  const hearLang = activeLang ?? room?.targetLang ?? "hu";
+  const offered =
+    room?.languageRooms && room.languageRooms.length > 0
+      ? room.languageRooms
+      : defaultLanguageRooms(room?.sourceLang ?? "en", room?.targetLang ?? "hu");
   const segmentKey = (room?.segments ?? []).map((segment) => segment.id).join(",");
   const glossaryKey = (room?.glossary ?? []).join("\n");
   const seen = useRef(new Set<string>());
@@ -99,8 +104,13 @@ export function ListenPage() {
   roomRef.current = room;
 
   useEffect(() => {
-    if (socketLang !== hearLang) setSocketLang(hearLang);
-  }, [socketLang, hearLang]);
+    if (!activeLang) return;
+    try {
+      localStorage.setItem(HEAR_KEY, activeLang);
+    } catch {
+      /* private mode */
+    }
+  }, [activeLang]);
 
   useEffect(() => {
     if (!code || phase === "missing") return;
@@ -133,13 +143,14 @@ export function ListenPage() {
   }, [code, phase, custom]);
 
   useEffect(() => {
+    if (!activeLang) return;
     const current = roomRef.current;
     if (!current) return;
     if (glossarySeen.current !== glossaryKey) {
       glossarySeen.current = glossaryKey;
       lines.current.clear();
     }
-    const lang = chosen ?? current.targetLang;
+    const lang = activeLang;
     const keyFor = (id: string) => `${id}:${lang}:${voice}`;
     let seeded = false;
     for (const segment of current.segments) {
@@ -188,12 +199,12 @@ export function ListenPage() {
     return () => {
       cancel = true;
     };
-  }, [segmentKey, glossaryKey, chosen, room?.targetLang, voice]);
+  }, [segmentKey, glossaryKey, activeLang, room?.targetLang, voice]);
 
   useEffect(() => {
     const current = roomRef.current;
-    if (!unlocked || !enabled || !current) return;
-    const lang = chosen ?? current.targetLang;
+    if (!activeLang || !unlocked || !enabled || !current) return;
+    const lang = activeLang;
     for (const segment of current.segments) {
       if (seen.current.has(segment.id)) continue;
       const line = lines.current.get(`${segment.id}:${lang}:${voice}`);
@@ -201,16 +212,19 @@ export function ListenPage() {
       seen.current.add(segment.id);
       enqueue(line);
     }
-  }, [segmentKey, unlocked, enabled, enqueue, chosen, room?.targetLang, renderedAt, voice]);
+  }, [segmentKey, unlocked, enabled, enqueue, activeLang, room?.targetLang, renderedAt, voice]);
 
   function choose(lang: LangCode) {
-    setChosen(lang);
+    setActiveLang(lang);
+    setPicking(false);
     setHearError("");
-    try {
-      localStorage.setItem(HEAR_KEY, lang);
-    } catch {
-      /* private mode */
-    }
+  }
+
+  function enter(lang: LangCode) {
+    choose(lang);
+    if (!code) return;
+    if (isLangCode(params.lang)) navigate(`/listen/${code}/${lang}`, { replace: true });
+    else navigate(`/listen/${code}?lang=${lang}`, { replace: true });
   }
 
   function chooseVoice(next: VoiceGender) {
@@ -296,6 +310,10 @@ export function ListenPage() {
     );
   }
 
+  if (!activeLang) {
+    return <LanguageLobby code={code} languages={offered} onPick={enter} />;
+  }
+
   const segments = room?.segments ?? [];
   const current = segments[segments.length - 1];
   const earlier = segments.slice(0, -1).reverse();
@@ -314,7 +332,19 @@ export function ListenPage() {
   }
 
   return (
-    <div className="listen">
+    <div className="listen" data-testid="listen-view">
+      <p className="zoom-cue" data-testid="zoom-cue">
+        {ZOOM_MUTE_CUE}
+      </p>
+      <div className="room-switch">
+        <p>
+          Language room <strong data-testid="active-language-room">{langNative(hearLang)}</strong>
+        </p>
+        <button type="button" className="btn ghost" data-testid="switch-language-room" aria-expanded={picking} onClick={() => setPicking((open) => !open)}>
+          {picking ? "Close rooms" : "Switch language room"}
+        </button>
+      </div>
+      {picking ? <LanguageLobby compact showCue={false} code={code} languages={offered} active={hearLang} onPick={enter} /> : null}
       <div className="listen-meta">
         <div className="listen-room">
           <p>
@@ -339,7 +369,7 @@ export function ListenPage() {
           value={hearLang}
           roomDefault={room.targetLang}
           sourceLang={room.sourceLang}
-          onChange={choose}
+          onChange={enter}
           voice={voice}
           onVoice={chooseVoice}
         />

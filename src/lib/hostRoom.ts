@@ -57,6 +57,7 @@ export async function startHostRoom(input?: {
   sourceLang?: LangCode;
   targetLang?: LangCode;
   glossary?: string[];
+  languageRooms?: LangCode[];
 }) {
   const code = input?.code?.trim() ? normalizeRoomCode(input.code) : "";
   if (code && !isCustomRoomCode(code)) {
@@ -69,6 +70,7 @@ export async function startHostRoom(input?: {
       sourceLang: input?.sourceLang ?? "en",
       targetLang: input?.targetLang ?? "hu",
       glossary: input?.glossary ?? loadGlossary(),
+      languageRooms: input?.languageRooms,
       hostSecret: hostSecret(),
       ...(code ? { code } : {}),
     }),
